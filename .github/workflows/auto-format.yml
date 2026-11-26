@@ -1,0 +1,36 @@
+name: Auto Format
+
+# Phone-friendly: formats Dart code on the runner and commits the result,
+# so nobody needs the Dart SDK locally.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Format Dart sources
+        run: dart format packages/sf_core/lib packages/sf_core/test app/lib app/test
+
+      - name: Commit formatting changes
+        run: |
+          if git diff --quiet; then
+            echo "Nothing to format."
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "style: dart format"
+            git push
+          fi

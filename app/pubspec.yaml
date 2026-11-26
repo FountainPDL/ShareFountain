@@ -1,0 +1,45 @@
+name: share_fountain
+description: Share Fountain - universal file transfer ecosystem.
+publish_to: none
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  sf_core:
+    path: ../packages/sf_core
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/config/brand.json
+    - assets/icon/share_fountain_icon.png
+
+# Generated on the CI runner (never locally) by:
+#   dart run flutter_launcher_icons
+flutter_launcher_icons:
+  image_path: assets/icon/share_fountain_icon.png
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  web:
+    generate: true
+    image_path: assets/icon/share_fountain_icon.png
+    background_color: "#050B1F"
+    theme_color: "#1E88E5"
+  windows:
+    generate: true
+    image_path: assets/icon/share_fountain_icon.png
+    icon_size: 256
+  macos:
+    generate: true
+    image_path: assets/icon/share_fountain_icon.png

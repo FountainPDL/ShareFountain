@@ -1,0 +1,37 @@
+name: Build Windows
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/prepare
+
+      - name: Build Windows (release)
+        working-directory: app
+        run: flutter build windows --release
+
+      - name: Zip release folder
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "app/build/windows/x64/runner/Release/*" -DestinationPath "dist/Share-Fountain-Windows-x64.zip"
+
+      - name: Finalize artifacts
+        shell: bash
+        run: bash scripts/ci/finalize-dist.sh windows "Portable ZIP of the release folder. No installer yet and the executable is not code-signed."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Share-Fountain-Windows
+          path: dist/*
+          if-no-files-found: error

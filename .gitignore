@@ -1,0 +1,20 @@
+# Generated on CI runners, never committed by default
+app/.sf_platform_gen/
+.sf_platform_gen/
+dist/
+build/
+.dart_tool/
+.packages
+pubspec.lock
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+
+# Secrets and signing material - never commit
+*.jks
+*.keystore
+key.properties
+.env
+*.pem

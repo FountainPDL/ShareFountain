@@ -1,0 +1,57 @@
+name: Build All
+
+on:
+  workflow_dispatch:
+    inputs:
+      android:
+        description: Build Android
+        type: boolean
+        default: true
+      web:
+        description: Build Web
+        type: boolean
+        default: true
+      windows:
+        description: Build Windows
+        type: boolean
+        default: true
+      linux:
+        description: Build Linux
+        type: boolean
+        default: true
+      macos:
+        description: Build macOS
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  android:
+    if: ${{ inputs.android }}
+    needs: tests
+    uses: ./.github/workflows/build-android.yml
+
+  web:
+    if: ${{ inputs.web }}
+    needs: tests
+    uses: ./.github/workflows/build-web.yml
+
+  windows:
+    if: ${{ inputs.windows }}
+    needs: tests
+    uses: ./.github/workflows/build-windows.yml
+
+  linux:
+    if: ${{ inputs.linux }}
+    needs: tests
+    uses: ./.github/workflows/build-linux.yml
+
+  macos:
+    if: ${{ inputs.macos }}
+    needs: tests
+    uses: ./.github/workflows/build-macos.yml

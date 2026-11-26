@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version without the leading v (for example 0.1.0). Must match app/pubspec.yaml."
+        required: true
+        type: string
+      draft:
+        description: Create as a draft release
+        type: boolean
+        default: true
+      prerelease:
+        description: Mark as a pre-release
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! echo "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+            echo "Version '$VERSION' is not valid semver (X.Y.Z)." >&2; exit 1
+          fi
+          PUB="$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}')"
+          if [ "${PUB%%+*}" != "$VERSION" ]; then
+            echo "app/pubspec.yaml version is '$PUB' but release input is '$VERSION'." >&2
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+            echo "Tag v$VERSION already exists." >&2; exit 1
+          fi
+          echo "Releasing v$VERSION"
+
+  tests:
+    needs: validate
+    uses: ./.github/workflows/tests.yml
+
+  android:
+    needs: tests
+    uses: ./.github/workflows/build-android.yml
+
+  web:
+    needs: tests
+    uses: ./.github/workflows/build-web.yml
+
+  windows:
+    needs: tests
+    uses: ./.github/workflows/build-windows.yml
+
+  linux:
+    needs: tests
+    uses: ./.github/workflows/build-linux.yml
+
+  macos:
+    needs: tests
+    uses: ./.github/workflows/build-macos.yml
+
+  publish:
+    needs: [android, web, windows, linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Combined checksums and release notes
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          cd dist
+          cat SHA256SUMS-*.txt > SHA256SUMS.txt
+          ls -l
+          cat > ../RELEASE_NOTES.md <<NOTES
+          Share Fountain v${VERSION} (Phase 0 foundation)
+
+          This is a foundation build: the app shell, capability registry and
+          core engine library. File transfer is not implemented yet.
+
+          Honest build notes:
+          - Android APKs are signed with the Android debug key, not a release key.
+          - Windows and macOS builds are not code-signed; macOS is not notarized.
+          - Linux is a tar.gz bundle (no AppImage or DEB yet).
+          - There is no iOS build yet (needs Apple signing).
+
+          Verify downloads with SHA256SUMS.txt.
+          Commit: ${GITHUB_SHA}
+          NOTES
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ inputs.version }}
+          name: Share Fountain v${{ inputs.version }}
+          body_path: RELEASE_NOTES.md
+          draft: ${{ inputs.draft }}
+          prerelease: ${{ inputs.prerelease }}
+          files: dist/*
+          fail_on_unmatched_files: true

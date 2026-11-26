@@ -1,0 +1,36 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/prepare
+
+      - name: Build macOS (release)
+        working-directory: app
+        run: flutter build macos --release
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          APP="$(ls -d app/build/macos/Build/Products/Release/*.app | head -n1)"
+          echo "Packaging $APP"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" dist/Share-Fountain-macOS-unsigned.zip
+          bash scripts/ci/finalize-dist.sh macos "Unsigned and not notarized. macOS Gatekeeper will warn; right-click Open to run."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Share-Fountain-macOS
+          path: dist/*
+          if-no-files-found: error

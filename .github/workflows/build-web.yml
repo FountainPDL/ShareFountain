@@ -1,0 +1,34 @@
+name: Build Web
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/prepare
+
+      - name: Build web (release)
+        working-directory: app
+        run: flutter build web --release
+
+      - name: Package artifacts
+        shell: bash
+        run: |
+          mkdir -p dist
+          (cd app/build/web && zip -r "$GITHUB_WORKSPACE/dist/Share-Fountain-Web.zip" .)
+          bash scripts/ci/finalize-dist.sh web "Static Flutter web build of the app shell. The transfer portal is not implemented yet."
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Share-Fountain-Web
+          path: dist/*
+          if-no-files-found: error
