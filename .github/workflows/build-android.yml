@@ -3,6 +3,13 @@ name: Build Android
 on:
   workflow_dispatch:
   workflow_call:
+    secrets:
+      SF_KEYSTORE_B64:
+        required: false
+      SF_KEYSTORE_PASSWORD:
+        required: false
+      SF_KEY_ALIAS:
+        required: false
 
 permissions:
   contents: read
@@ -13,6 +20,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full history: the commit count becomes the Android versionCode.
+          fetch-depth: 0
 
       - uses: actions/setup-java@v4
         with:
@@ -21,21 +31,54 @@ jobs:
 
       - uses: ./.github/actions/prepare
 
-      - name: Build debug APK (universal)
-        working-directory: app
-        run: flutter build apk --debug
+      - name: Compute version
+        id: version
+        run: |
+          NAME="$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}')"
+          NAME="${NAME%%+*}"
+          CODE="$(git rev-list --count HEAD)"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          echo "versionName=$NAME versionCode=$CODE"
 
       - name: Build release APK (universal)
         working-directory: app
-        run: flutter build apk --release
+        run: >
+          flutter build apk --release
+          --build-name=${{ steps.version.outputs.name }}
+          --build-number=${{ steps.version.outputs.code }}
 
-      - name: Package artifacts
-        shell: bash
+      - name: Sign with the persistent key
+        id: sign
+        env:
+          SF_KEYSTORE_B64: ${{ secrets.SF_KEYSTORE_B64 }}
+          SF_KEYSTORE_PASSWORD: ${{ secrets.SF_KEYSTORE_PASSWORD }}
+          SF_KEY_ALIAS: ${{ secrets.SF_KEY_ALIAS }}
         run: |
           mkdir -p dist
-          cp app/build/app/outputs/flutter-apk/app-debug.apk dist/Share-Fountain-Android-debug.apk
-          cp app/build/app/outputs/flutter-apk/app-release.apk dist/Share-Fountain-Android-release-debugkey.apk
-          bash scripts/ci/finalize-dist.sh android "Universal APKs. The release APK is signed with the Android debug key, not a release key. Not for Play Store upload."
+          bash scripts/ci/sign-apk.sh \
+            app/build/app/outputs/flutter-apk/app-release.apk \
+            dist/signed.apk
+
+      - name: Verify package identity
+        run: |
+          BT="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n1)"
+          "$BT/aapt2" dump badging dist/signed.apk | head -n 3
+
+      - name: Name and package artifacts
+        env:
+          SIGNED: ${{ steps.sign.outputs.SIGNED }}
+          FINGERPRINT: ${{ steps.sign.outputs.FINGERPRINT }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          if [ "$SIGNED" = "true" ]; then
+            mv dist/signed.apk dist/Share-Fountain-Android.apk
+            NOTE="Signed with the persistent Share Fountain key (SHA-256 ${FINGERPRINT}). versionCode ${VERSION_CODE}. Installs as an update over earlier builds signed with the same key."
+          else
+            mv dist/signed.apk dist/Share-Fountain-Android-debugkey.apk
+            NOTE="NOT signed with a persistent key: temporary debug key that changes every build. Uninstall the previous version before installing. Run scripts/signing-share-fountain.sh create to fix this."
+          fi
+          bash scripts/ci/finalize-dist.sh android "$NOTE"
 
       - uses: actions/upload-artifact@v4
         with:

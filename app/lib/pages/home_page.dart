@@ -12,11 +12,13 @@ class HomePage extends StatelessWidget {
     required this.brand,
     required this.capabilities,
     required this.onOpenTools,
+    required this.onNavigate,
   });
 
   final BrandConfig brand;
   final CapabilityRegistry capabilities;
   final VoidCallback onOpenTools;
+  final void Function(int index) onNavigate;
 
   String get _buildMode {
     if (kReleaseMode) return 'release';
@@ -37,6 +39,26 @@ class HomePage extends StatelessWidget {
         const SizedBox(height: 4),
         Text(brand.tagline, style: text.bodyLarge),
         const SizedBox(height: 16),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: () => onNavigate(1),
+                icon: const Icon(Icons.upload),
+                label: const Text('Send files'),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () => onNavigate(2),
+                icon: const Icon(Icons.download),
+                label: const Text('Receive'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
         Card(
           child: ListTile(
             leading: const Icon(Icons.devices),
@@ -75,10 +97,11 @@ class HomePage extends StatelessWidget {
                 Text('Project status', style: text.titleMedium),
                 const SizedBox(height: 8),
                 const Text(
-                  'Phase 0 foundation. The transfer engine, discovery and '
-                  'file operations are not implemented yet, so there is '
-                  'nothing to send or receive in this build. Each section '
-                  'in the menu describes what it will do.',
+                  'Version 0.2.0: send and receive files between devices on '
+                  'the same Wi-Fi or hotspot, with approval, SHA-256 '
+                  'verification, pause, resume and retry. Not built yet: '
+                  'folders, QR pairing, encryption, background transfer, '
+                  'file manager and app sharing.',
                 ),
               ],
             ),

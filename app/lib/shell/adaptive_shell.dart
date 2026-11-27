@@ -3,10 +3,16 @@ import 'package:sf_core/sf_core.dart';
 
 import '../config/brand_config.dart';
 import '../pages/home_page.dart';
+import '../pages/nearby_page.dart';
 import '../pages/planned_feature_page.dart';
+import '../pages/receive_page.dart';
+import '../pages/send_page.dart';
 import '../pages/settings_page.dart';
 import '../pages/tools_page.dart';
+import '../pages/transfers_page.dart';
+import '../services/app_services.dart';
 import '../settings/app_settings.dart';
+import '../util/format.dart';
 import 'destinations.dart';
 
 /// Navigation shell.
@@ -19,11 +25,13 @@ class AdaptiveShell extends StatefulWidget {
     super.key,
     required this.brand,
     required this.settings,
+    required this.services,
     required this.capabilities,
   });
 
   final BrandConfig brand;
   final AppSettings settings;
+  final AppServices services;
   final CapabilityRegistry capabilities;
 
   @override
@@ -32,11 +40,64 @@ class AdaptiveShell extends StatefulWidget {
 
 class _AdaptiveShellState extends State<AdaptiveShell> {
   int _index = 0;
+  final Set<PendingOffer> _shown = {};
 
   static const double _railBreakpoint = 840;
   static const double _extendedBreakpoint = 1100;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.services.addListener(_onServices);
+  }
+
+  @override
+  void dispose() {
+    widget.services.removeListener(_onServices);
+    super.dispose();
+  }
+
   void _select(int index) => setState(() => _index = index);
+
+  /// Shows an approval dialog for each new incoming transfer, on any page.
+  void _onServices() {
+    for (final pending in widget.services.pendingOffers) {
+      if (_shown.add(pending)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _showOffer(pending);
+        });
+      }
+    }
+  }
+
+  Future<void> _showOffer(PendingOffer pending) async {
+    final offer = pending.offer;
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => AlertDialog(
+        title: const Text('Incoming files'),
+        content: Text(
+          '${offer.senderName} (${offer.senderAddress}) wants to send '
+          '${offer.files.length} file(s), ${formatBytes(offer.totalBytes)}.\n\n'
+          '${offer.files.take(5).map((f) => f.path).join('\n')}'
+          '${offer.files.length > 5 ? '\n...' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Decline'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Accept'),
+          ),
+        ],
+      ),
+    );
+    pending.respond(accepted ?? false);
+    if (mounted && (accepted ?? false)) _select(transfersIndex);
+  }
 
   Widget _page() {
     final label = destinations[_index].label;
@@ -46,11 +107,33 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
           brand: widget.brand,
           capabilities: widget.capabilities,
           onOpenTools: () => _select(toolsIndex),
+          onNavigate: _select,
         );
+      case sendIndex:
+        return SendPage(
+          services: widget.services,
+          onSent: () => _select(transfersIndex),
+        );
+      case receiveIndex:
+        return ReceivePage(services: widget.services);
+      case nearbyIndex:
+        return NearbyPage(
+          services: widget.services,
+          onSendTo: (peer) {
+            widget.services.selectPeer(peer.id);
+            _select(sendIndex);
+          },
+        );
+      case transfersIndex:
+        return TransfersPage(services: widget.services);
       case toolsIndex:
         return ToolsPage(capabilities: widget.capabilities);
       case settingsIndex:
-        return SettingsPage(brand: widget.brand, settings: widget.settings);
+        return SettingsPage(
+          brand: widget.brand,
+          settings: widget.settings,
+          services: widget.services,
+        );
       default:
         return PlannedFeaturePage(
           feature: plannedFeatures[label]!,

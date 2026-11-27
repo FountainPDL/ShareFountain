@@ -39,9 +39,16 @@ void main() {
           SupportLevel.unsupported);
     });
 
-    test('nothing is claimed as implemented in Phase 0', () {
+    test('only local transfer and UDP discovery are implemented, on Android',
+        () {
+      final android = CapabilityRegistry.forPlatform(SfPlatform.android);
+      expect(android.implementedCount, 2);
+      expect(android[CapabilityId.localTransfer].implemented, isTrue);
+      expect(android[CapabilityId.udpBroadcastDiscovery].implemented, isTrue);
       for (final platform in SfPlatform.values) {
-        expect(CapabilityRegistry.forPlatform(platform).implementedCount, 0);
+        if (platform == SfPlatform.android) continue;
+        expect(CapabilityRegistry.forPlatform(platform).implementedCount, 0,
+            reason: platform.name);
       }
     });
   });

@@ -1,0 +1,257 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:sf_core/sf_core.dart';
+import 'package:sf_net/sf_net.dart';
+import 'package:test/test.dart';
+
+Future<void> waitFor(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 20),
+}) async {
+  final end = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(end)) {
+      throw TimeoutException('Condition not met in time');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+bool settled(TransferSession s) =>
+    s.state == TransferState.completed ||
+    s.state == TransferState.failed ||
+    s.state == TransferState.cancelled ||
+    s.state == TransferState.interrupted;
+
+void main() {
+  late Directory tmp;
+  late Directory src;
+  late Directory dst;
+  late TransferReceiver receiver;
+  late TransferSender sender;
+  var acceptOffers = true;
+  Completer<bool>? hold;
+  final rnd = Random(7);
+
+  File makeFile(String name, int size) {
+    final f = File('${src.path}/$name');
+    f.writeAsBytesSync(List<int>.generate(size, (_) => rnd.nextInt(256)));
+    return f;
+  }
+
+  SendItem item(File f, String relative) => SendItem(
+        absolutePath: f.path,
+        relativePath: relative,
+        size: f.lengthSync(),
+      );
+
+  bool partialAreaEmpty() {
+    final d = Directory('${dst.path}/.sf_partial');
+    return !d.existsSync() || d.listSync().isEmpty;
+  }
+
+  setUp(() async {
+    tmp = await Directory.systemTemp.createTemp('sf_net_test_');
+    src = Directory('${tmp.path}/src')..createSync();
+    dst = Directory('${tmp.path}/dst')..createSync();
+    acceptOffers = true;
+    hold = null;
+    receiver = TransferReceiver(
+      deviceId: 'rx',
+      deviceName: 'Receiver',
+      destination: () async => dst.path,
+      onOffer: (offer) async {
+        final h = hold;
+        if (h != null) return h.future;
+        return acceptOffers;
+      },
+      port: 0,
+    );
+    await receiver.start();
+    sender = TransferSender(deviceId: 'tx', deviceName: 'Sender');
+  });
+
+  tearDown(() async {
+    await receiver.stop();
+    await tmp.delete(recursive: true);
+  });
+
+  Future<TransferSession> sendTo(List<SendItem> items) =>
+      sender.send(host: '127.0.0.1', port: receiver.boundPort, items: items);
+
+  test('sends several files with folders and verifies them', () async {
+    final big = makeFile('big.bin', 700 * 1024 + 13);
+    final small = makeFile('small.txt', 5);
+    final empty = makeFile('empty.dat', 0);
+
+    final session = await sendTo([
+      item(big, 'photos/2026/big.bin'),
+      item(small, 'small.txt'),
+      item(empty, 'empty.dat'),
+    ]);
+    await waitFor(() => settled(session));
+
+    expect(session.state, TransferState.completed,
+        reason: session.failureReason);
+    expect(session.verification, VerificationStatus.verified);
+    expect(session.progress, 1.0);
+    expect(File('${dst.path}/photos/2026/big.bin').readAsBytesSync(),
+        big.readAsBytesSync());
+    expect(File('${dst.path}/small.txt').readAsBytesSync(),
+        small.readAsBytesSync());
+    expect(File('${dst.path}/empty.dat').lengthSync(), 0);
+    await waitFor(partialAreaEmpty);
+  });
+
+  test('receiver side session also completes verified', () async {
+    final seen = <TransferSession>[];
+    final sub = receiver.sessions.listen(seen.add);
+    final f = makeFile('a.txt', 1000);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    await waitFor(() =>
+        seen.isNotEmpty && seen.last.state == TransferState.completed);
+    expect(seen.last.verification, VerificationStatus.verified);
+    await sub.cancel();
+  });
+
+  test('declined transfer fails with a clear reason and writes nothing',
+      () async {
+    acceptOffers = false;
+    final f = makeFile('a.txt', 100);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(session.failureReason, contains('declined'));
+    expect(File('${dst.path}/a.txt').existsSync(), isFalse);
+  });
+
+  test('retry after a decline succeeds once the receiver accepts', () async {
+    acceptOffers = false;
+    final f = makeFile('a.txt', 2048);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+
+    acceptOffers = true;
+    sender.retry(session.id);
+    await waitFor(() => session.state == TransferState.completed);
+    expect(session.retryCount, 1);
+    expect(File('${dst.path}/a.txt').readAsBytesSync(), f.readAsBytesSync());
+  });
+
+  test('duplicate names are kept, never overwritten', () async {
+    final f1 = makeFile('a.txt', 10);
+    final first = await sendTo([item(f1, 'a.txt')]);
+    await waitFor(() => settled(first));
+    final f2 = makeFile('b.txt', 20);
+    final second = await sendTo([item(f2, 'a.txt')]);
+    await waitFor(() => settled(second));
+
+    expect(second.state, TransferState.completed);
+    expect(File('${dst.path}/a.txt').readAsBytesSync(), f1.readAsBytesSync());
+    expect(File('${dst.path}/a (1).txt').readAsBytesSync(),
+        f2.readAsBytesSync());
+  });
+
+  test('path traversal in an offer is rejected and nothing escapes', () async {
+    final f = makeFile('a.txt', 10);
+    final session = await sendTo([item(f, '../evil.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(File('${tmp.path}/evil.txt').existsSync(), isFalse);
+    expect(File('${dst.path}/evil.txt').existsSync(), isFalse);
+  });
+
+  test('absolute paths in an offer are rejected', () async {
+    final f = makeFile('a.txt', 10);
+    final session = await sendTo([item(f, '/etc/evil.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+  });
+
+  test('a wrong checksum is never accepted or saved', () async {
+    final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+    final reader = SocketReader(socket);
+    socket.add(encodeFrame({
+      'type': 'offer',
+      'v': 1,
+      'id': 'raw1',
+      'senderId': 'x',
+      'senderName': 'Raw client',
+      'files': [
+        {'path': 'x.bin', 'size': 3},
+      ],
+    }));
+    final reply = await readFrame(reader);
+    expect(reply['type'], 'accept');
+
+    socket.add(encodeFrame({'type': 'file', 'index': 0, 'size': 3}));
+    socket.add([1, 2, 3]);
+    socket.add(encodeFrame({
+      'type': 'fileEnd',
+      'index': 0,
+      'sha256': '0' * 64,
+    }));
+    final result = await readFrame(reader);
+    expect(result['type'], 'result');
+    expect(result['ok'], false);
+    expect(File('${dst.path}/x.bin').existsSync(), isFalse);
+    socket.destroy();
+    await waitFor(partialAreaEmpty);
+  });
+
+  test('garbage from a stranger is rejected without crashing the server',
+      () async {
+    final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+    socket.add([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    await socket.flush();
+    socket.destroy();
+
+    final f = makeFile('ok.txt', 10);
+    final session = await sendTo([item(f, 'ok.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.completed);
+  });
+
+  test('cancelling while waiting for approval cancels cleanly', () async {
+    hold = Completer<bool>();
+    final f = makeFile('a.txt', 100);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => session.state == TransferState.waitingForApproval);
+
+    sender.cancel(session.id);
+    expect(session.state, TransferState.cancelled);
+    hold!.complete(false);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(session.state, TransferState.cancelled);
+    expect(File('${dst.path}/a.txt').existsSync(), isFalse);
+  });
+
+  test('unreachable receiver fails with a readable reason', () async {
+    final f = makeFile('a.txt', 10);
+    final closed = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final port = closed.port;
+    await closed.close();
+    final session = await sender.send(
+      host: '127.0.0.1',
+      port: port,
+      items: [item(f, 'a.txt')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(session.failureReason, contains('Could not reach'));
+  });
+
+  test('missing source file fails before connecting', () async {
+    final f = makeFile('a.txt', 10);
+    final it = item(f, 'a.txt');
+    f.deleteSync();
+    final session = await sendTo([it]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(session.failureReason, contains('not found'));
+  });
+}

@@ -136,9 +136,12 @@ const _l = SupportLevel.limited;
 final Map<SfPlatform, Map<CapabilityId, CapabilityEntry>> _declarations = {
   SfPlatform.android: {
     for (final e in [
-      _e(CapabilityId.localTransfer, _s, 'TCP over Wi-Fi or hotspot.'),
+      CapabilityEntry(CapabilityId.localTransfer, _s,
+          note: 'TCP over Wi-Fi or hotspot.', implemented: true),
       _e(CapabilityId.mdnsDiscovery, _s, 'Needs multicast lock.'),
-      _e(CapabilityId.udpBroadcastDiscovery, _s, 'Some networks block it.'),
+      CapabilityEntry(CapabilityId.udpBroadcastDiscovery, _s,
+          note: 'Some networks and hotspots block broadcasts; use manual IP.',
+          implemented: true),
       _e(CapabilityId.wifiDirect, _s, 'Needs nearby-devices permissions.'),
       _e(CapabilityId.bluetoothAssist, _l, 'Permissions vary by version.'),
       _e(CapabilityId.qrPairing, _s, 'Camera permission to scan.'),

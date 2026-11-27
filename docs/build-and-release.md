@@ -12,6 +12,24 @@ git config --global user.name "Your Name"
 git config --global user.email "you@example.com"
 ```
 
+## Signing (do this once, avoids "package conflicts")
+
+Android only installs an update over an installed app when both APKs are
+signed with the same key and the new `versionCode` is higher. Without a
+stored key, every GitHub run signs with a new throwaway key, so each build
+conflicts with the last one.
+
+```bash
+pkg install openssl-tool
+scripts/signing-share-fountain.sh create     # makes the key, stores GitHub secrets
+scripts/signing-share-fountain.sh status
+```
+
+Back up `~/.share-fountain-signing/` privately. If you lose it, future builds
+cannot update installed copies. `versionCode` is the Git commit count, so it
+always increases on `main`. Uninstall any older build once after creating the
+key. Without the key the artifact is named `...-debugkey.apk` as a warning.
+
 ## Everyday commands
 
 ```bash
@@ -36,7 +54,7 @@ scripts/download-share-fountain.sh android
 | Auto Format | manual | runs `dart format` on the runner and commits |
 | Dependency Audit | weekly, manual | lists outdated packages |
 
-Artifacts: `Share-Fountain-Android` (debug + `release-debugkey` APKs),
+Artifacts: `Share-Fountain-Android` (`Share-Fountain-Android.apk`, signed with the persistent key),
 `-Web`, `-Windows`, `-Linux`, `-macOS`, each with `BUILD-INFO-*.txt` and
 `SHA256SUMS-*.txt`.
 

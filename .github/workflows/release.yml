@@ -49,6 +49,7 @@ jobs:
   android:
     needs: tests
     uses: ./.github/workflows/build-android.yml
+    secrets: inherit
 
   web:
     needs: tests

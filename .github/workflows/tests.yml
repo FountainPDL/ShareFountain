@@ -37,6 +37,18 @@ jobs:
         working-directory: packages/sf_core
         run: dart test
 
+      - name: sf_net - dependencies
+        working-directory: packages/sf_net
+        run: dart pub get
+
+      - name: sf_net - static analysis
+        working-directory: packages/sf_net
+        run: dart analyze
+
+      - name: sf_net - unit and loopback transfer tests
+        working-directory: packages/sf_net
+        run: dart test
+
       - name: App - dependencies
         working-directory: app
         run: flutter pub get

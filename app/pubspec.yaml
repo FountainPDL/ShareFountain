@@ -1,7 +1,7 @@
 name: share_fountain
 description: Share Fountain - universal file transfer ecosystem.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+1
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -11,6 +11,14 @@ dependencies:
     sdk: flutter
   sf_core:
     path: ../packages/sf_core
+  sf_net:
+    path: ../packages/sf_net
+  # Version ranges are deliberately wide so pub can always find a compatible
+  # set. Keep this list short: every plugin is a potential conflict.
+  file_picker: ">=8.1.2 <11.0.0"
+  path_provider: ">=2.1.4 <3.0.0"
+  permission_handler: ">=11.3.1 <13.0.0"
+  shared_preferences: ">=2.3.2 <3.0.0"
 
 dev_dependencies:
   flutter_test:

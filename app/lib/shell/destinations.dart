@@ -61,6 +61,10 @@ const List<AppDestination> destinations = [
   ),
 ];
 
+const int sendIndex = 1;
+const int receiveIndex = 2;
+const int nearbyIndex = 3;
+const int transfersIndex = 6;
 const int toolsIndex = 7;
 const int settingsIndex = 8;
 
@@ -80,36 +84,6 @@ class PlannedFeature {
 }
 
 const Map<String, PlannedFeature> plannedFeatures = {
-  'Send': PlannedFeature(
-    title: 'Send',
-    summary: 'Pick files and folders, choose a nearby device, review the '
-        'total size and send with pause, resume, retry and verification.',
-    phase: 'Phase 2 - Transfer engine',
-    needs: [
-      CapabilityId.localTransfer,
-      CapabilityId.nativeFileBrowser,
-      CapabilityId.qrPairing,
-    ],
-  ),
-  'Receive': PlannedFeature(
-    title: 'Receive',
-    summary: 'Approve incoming requests, preview the file list, handle '
-        'duplicates and verify every file before it is reported as complete.',
-    phase: 'Phase 2 - Transfer engine',
-    needs: [CapabilityId.localTransfer, CapabilityId.notifications],
-  ),
-  'Nearby': PlannedFeature(
-    title: 'Nearby devices',
-    summary: 'Discover devices with mDNS, UDP broadcast and Wi-Fi Direct '
-        'where the platform allows, plus QR and manual connections.',
-    phase: 'Phase 2 - Transfer engine',
-    needs: [
-      CapabilityId.mdnsDiscovery,
-      CapabilityId.udpBroadcastDiscovery,
-      CapabilityId.wifiDirect,
-      CapabilityId.bluetoothAssist,
-    ],
-  ),
   'Files': PlannedFeature(
     title: 'Files',
     summary: 'Browse storage, preview media and documents, search, '
@@ -127,12 +101,5 @@ const Map<String, PlannedFeature> plannedFeatures = {
       CapabilityId.apkExtraction,
       CapabilityId.appInstallFlow,
     ],
-  ),
-  'Transfers': PlannedFeature(
-    title: 'Transfers',
-    summary: 'Live queue, progress, speed, history and recovery of '
-        'interrupted transfers.',
-    phase: 'Phase 2 - Transfer engine',
-    needs: [CapabilityId.backgroundTransfer, CapabilityId.notifications],
   ),
 };

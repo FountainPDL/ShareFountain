@@ -4,9 +4,10 @@
 
 **Send · Receive · Share · More** — a universal file-transfer ecosystem built with Flutter for Android, iOS, Windows, macOS, Linux and the web.
 
-> **Status: Phase 0 (foundation).** The app shell, capability registry, core
-> engine library, CI/CD and Termux tooling exist. **File transfer, device
-> discovery and app sharing are not implemented yet.** See
+> **Status: v0.2.0.** Send and receive files between devices on the same
+> Wi-Fi or hotspot (Android build). Transfers are approved by the receiver and
+> verified with SHA-256. **Not yet:** encryption, QR pairing, folders,
+> background transfer, file manager, app sharing, iOS. See
 > [docs/roadmap.md](docs/roadmap.md) for exactly what is done and what is not.
 
 ## How this project is built
@@ -22,6 +23,9 @@ scripts/monitor-share-fountain.sh --logs       # status, failed logs, artifacts
 scripts/download-share-fountain.sh android     # APK -> Downloads/ShareFountain
 ```
 
+**One-time, before your first v0.2.0 APK:** `scripts/signing-share-fountain.sh create`
+(creates the permanent signing key so every update installs over the last one).
+
 Full guide: [docs/build-and-release.md](docs/build-and-release.md).
 
 ## Layout
@@ -29,7 +33,8 @@ Full guide: [docs/build-and-release.md](docs/build-and-release.md).
 | Path | Purpose |
 | --- | --- |
 | `app/` | Flutter application (UI, navigation, theming, brand config) |
-| `packages/sf_core/` | Pure-Dart core: capability registry, transfer state machine, queue, hashing, safe file names, duplicate policy, engine interfaces |
+| `packages/sf_core/` | Pure-Dart core: capability registry, transfer state machine, queue, hashing, safe file names, duplicate policy |
+| `packages/sf_net/` | Discovery + TCP transfer protocol, sender and receiver (dart:io, tested on loopback in CI) |
 | `scripts/` | Termux management scripts and CI helpers |
 | `.github/workflows/` | Tests, per-platform builds, release, quality, dependency audit |
 | `docs/` | Architecture, capabilities, security, roadmap, build guide |

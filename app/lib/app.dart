@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'config/brand_config.dart';
 import 'platform/platform_detect.dart';
+import 'services/app_services.dart';
 import 'settings/app_settings.dart';
 import 'shell/adaptive_shell.dart';
 import 'theme/app_theme.dart';
@@ -11,10 +12,12 @@ class ShareFountainApp extends StatelessWidget {
     super.key,
     required this.brand,
     required this.settings,
+    required this.services,
   });
 
   final BrandConfig brand;
   final AppSettings settings;
+  final AppServices services;
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +41,7 @@ class ShareFountainApp extends StatelessWidget {
           home: AdaptiveShell(
             brand: brand,
             settings: settings,
+            services: services,
             capabilities: capabilities,
           ),
         );

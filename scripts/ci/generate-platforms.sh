@@ -52,4 +52,33 @@ patch_file windows/runner/main.cpp \
 patch_file linux/runner/my_application.cc \
   's/"share_fountain"/"Share Fountain"/g'
 
+# Android permissions needed by the transfer engine (idempotent).
+# INTERNET/ACCESS_*: sockets and network info. MANAGE_EXTERNAL_STORAGE is only
+# used if the user opts in to saving into Downloads.
+manifest="android/app/src/main/AndroidManifest.xml"
+if [ -f "$manifest" ]; then
+  python3 - "$manifest" <<'PY'
+import sys
+path = sys.argv[1]
+text = open(path, encoding="utf-8").read()
+perms = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.MANAGE_EXTERNAL_STORAGE",
+]
+add = "".join(
+    '    <uses-permission android:name="%s"/>\n' % p
+    for p in perms
+    if p not in text
+)
+if add:
+    text = text.replace("<application", add + "    <application", 1)
+    open(path, "w", encoding="utf-8").write(text)
+    print("Added Android permissions")
+else:
+    print("Android permissions already present")
+PY
+fi
+
 echo "Platform folders ready."

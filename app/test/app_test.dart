@@ -2,11 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:share_fountain/app.dart';
 import 'package:share_fountain/config/brand_config.dart';
+import 'package:share_fountain/services/app_services.dart';
 import 'package:share_fountain/settings/app_settings.dart';
 
+// The engine is disabled in widget tests: no sockets, no disk, no plugins.
 Widget _app([AppSettings? settings]) => ShareFountainApp(
       brand: BrandConfig.defaults,
       settings: settings ?? AppSettings(),
+      services: AppServices(enableEngine: false),
+    );
+
+/// A destination label inside the open navigation drawer (the same word can
+/// also appear on the page behind it).
+Finder drawerItem(String label) => find.descendant(
+      of: find.byType(NavigationDrawer),
+      matching: find.text(label),
     );
 
 void main() {
@@ -54,7 +64,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Settings'));
+      await tester.tap(drawerItem('Settings'));
       await tester.pumpAndSettle();
 
       expect(find.text('Appearance'), findsOneWidget);
@@ -70,10 +80,52 @@ void main() {
 
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Send'));
+      await tester.tap(drawerItem('Files'));
       await tester.pumpAndSettle();
 
       expect(find.text('Not implemented yet'), findsOneWidget);
+    });
+
+    testWidgets('Send page works and explains when transfers are unavailable',
+        (tester) async {
+      await tester.pumpWidget(_app());
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(drawerItem('Send'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Send files'), findsOneWidget);
+      expect(find.text('Select files'), findsOneWidget);
+      expect(find.text('Transfers unavailable'), findsOneWidget);
+      final sendButton = find.ancestor(
+        of: find.text('Send'),
+        matching: find.bySubtype<FilledButton>(),
+      );
+      expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+    });
+
+    testWidgets('Receive and Transfers pages render', (tester) async {
+      await tester.pumpWidget(_app());
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(drawerItem('Receive'));
+      await tester.pumpAndSettle();
+      expect(find.text('Receive files'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(drawerItem('Transfers'));
+      await tester.pumpAndSettle();
+      expect(find.text('No transfers yet'), findsOneWidget);
+    });
+
+    testWidgets('Home Send button jumps to the Send page', (tester) async {
+      await tester.pumpWidget(_app());
+      await tester.tap(find.text('Send files'));
+      await tester.pumpAndSettle();
+      expect(find.text('Select files'), findsOneWidget);
     });
 
     testWidgets('Home button opens the capability registry', (tester) async {

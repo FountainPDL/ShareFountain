@@ -30,4 +30,19 @@ void main() {
   test('streamed hash of empty stream', () async {
     expect(await sha256OfStream(const Stream<List<int>>.empty()), emptyHash);
   });
+
+  test('incremental hash equals one-shot hash for any chunking', () {
+    final bytes = List<int>.generate(10000, (i) => i % 251);
+    final inc = IncrementalSha256();
+    for (var i = 0; i < bytes.length; i += 777) {
+      inc.add(bytes.sublist(i, i + 777 > bytes.length ? bytes.length : i + 777));
+    }
+    expect(inc.close(), sha256OfBytes(bytes));
+    expect(inc.close(), sha256OfBytes(bytes), reason: 'close is idempotent');
+    expect(() => inc.add([1]), throwsStateError);
+  });
+
+  test('incremental hash of nothing is the empty hash', () {
+    expect(IncrementalSha256().close(), emptyHash);
+  });
 }

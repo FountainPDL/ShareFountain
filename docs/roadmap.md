@@ -1,24 +1,38 @@
 # Roadmap and status ledger
 
-Legend: Done = written and committed. **Verified** only means CI ran green;
-nothing here has been verified until you see a green run.
+Legend: **Verified** means a CI run was green. Written-but-not-run code is
+labelled as such.
 
-## Phase 0 — Foundation (this package)
+## Phase 0 - Foundation (v0.1.0)
+
+Verified green on GitHub Actions (tests + builds).
+
+## Phase 1+2 - Local transfer (v0.2.0)
 
 | Item | Status |
 | --- | --- |
-| Repository structure, docs, license, templates | Written |
-| `sf_core` library + unit tests | Written, **not yet run** |
-| Flutter app shell, brand config, themes, capability viewer + widget tests | Written, **not yet run** |
-| GitHub Actions: tests, 5 platform builds, release, quality, audit, auto-format | Written, **not yet run** |
-| Termux scripts (setup, update, build, monitor, download, release) | Written, ShellCheck clean, not run on a device |
-| Icon pipeline (flutter_launcher_icons on the runner) | Written, not yet run |
+| `sf_net`: framing, discovery, receiver, sender | Written. Syntax-checked locally; **not yet compiled or run** |
+| Loopback integration tests (multi-file, folders, empty file, duplicates, decline, retry, cancel, traversal, bad checksum, garbage input) | Written, **not yet run** |
+| Send / Receive / Nearby / Transfers / Settings UI | Written, **not yet run** |
+| Persistent signing + rising versionCode | Script and workflow written; signing step **not yet run** on a real APK |
+| Real two-phone transfer | **Not tested on devices** |
 
-## Next phases (all not started)
+## Known limits of v0.2.0
 
-1. Phase 1 — Settings persistence, device identity, permissions framework
-2. Phase 2 — Transfer engine: local TCP, discovery, chunking, resume, encryption, verification, real Send/Receive UI
-3. Phase 3 — File manager, previews, QR
-4. Phase 4 — Installed apps, APK/split export with manifests
-5. Phase 5 — Web portal
-6. Later — iOS builds, signing, groups, cloud, migration, business/education modes
+- Not encrypted and no authentication: anyone on the same network can see
+  traffic; the only gate is the receiver's approval. Use trusted networks.
+- Integrity (SHA-256) detects corruption, not tampering.
+- App must stay open; no background service. Screen-off may interrupt.
+- Retry restarts from zero (no byte-level resume).
+- Files only (no folder picking yet), picked files are copied to the app cache by Android's picker.
+- Discovery uses UDP broadcast (assumes /24 networks); some Wi-Fi and hotspots block it, so manual IP entry is provided.
+- Saving to Downloads needs the user to grant "All files access".
+
+## Next
+
+1. Encryption + pairing (PIN/QR), device trust
+2. Foreground service for background transfers, byte-level resume
+3. Folder sending, file manager, previews
+4. Installed apps / APK export
+5. Web portal
+6. iOS builds, desktop polish

@@ -35,6 +35,7 @@ jobs:
     if: ${{ inputs.android }}
     needs: tests
     uses: ./.github/workflows/build-android.yml
+    secrets: inherit
 
   web:
     if: ${{ inputs.web }}

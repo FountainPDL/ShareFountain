@@ -12,7 +12,11 @@
   - `safe_names.dart` — file-name sanitising and path-traversal-safe joins
   - `duplicate_policy.dart` — replace / skip / keep both / replace if newer / ask
   - `engine_interfaces.dart` — `TransferEngine`, `DiscoveryAdapter`, `PlatformAdapter` contracts (no implementation yet)
-- `app/` (Flutter): UI only. Depends on `sf_core`.
+- `packages/sf_net` (dart:io, no Flutter): discovery, TCP protocol, `TransferSender`,
+  `TransferReceiver`. Depends on `sf_core`; tested over loopback sockets in CI.
+- `app/` (Flutter): UI and `AppServices` (owns discovery/sender/receiver/settings).
+  Depends on `sf_core` and `sf_net`.
+  - `services/` `AppServices` (ChangeNotifier) wiring the engine to the UI
   - `config/` brand loading from `assets/config/brand.json`
   - `shell/` adaptive navigation (rail on wide screens, drawer on phones)
   - `pages/` Home, Tools (capability registry), Settings, and honest
