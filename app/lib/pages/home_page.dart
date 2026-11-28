@@ -97,11 +97,12 @@ class HomePage extends StatelessWidget {
                 Text('Project status', style: text.titleMedium),
                 const SizedBox(height: 8),
                 const Text(
-                  'Version 0.2.0: send and receive files between devices on '
-                  'the same Wi-Fi or hotspot, with approval, SHA-256 '
-                  'verification, pause, resume and retry. Not built yet: '
-                  'folders, QR pairing, encryption, background transfer, '
-                  'file manager and app sharing.',
+                  'Version 0.3.0: send and receive files between devices on '
+                  'the same Wi-Fi or hotspot. Transfers are encrypted, need '
+                  'the receiver\'s approval and a matching security code, and '
+                  'are verified with SHA-256. Not built yet: folders, QR '
+                  'pairing, trusted devices, background transfer, file '
+                  'manager and app sharing.',
                 ),
               ],
             ),

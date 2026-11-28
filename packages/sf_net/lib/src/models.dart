@@ -13,6 +13,7 @@ class IncomingOffer {
     required this.senderId,
     required this.senderName,
     required this.senderAddress,
+    required this.securityCode,
     required this.files,
   });
 
@@ -20,6 +21,9 @@ class IncomingOffer {
   final String senderId;
   final String senderName;
   final String senderAddress;
+
+  /// Both devices show this code; the user must confirm it matches.
+  final String securityCode;
   final List<OfferedFile> files;
 
   int get totalBytes => files.fold<int>(0, (sum, f) => sum + f.size);

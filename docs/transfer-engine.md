@@ -1,29 +1,40 @@
 # Transfer engine
 
-## Protocol (v1)
+## Protocol v2 (encrypted)
 
-TCP, default port 47475. A frame is a 4-byte big-endian length + UTF-8 JSON.
-File bytes travel raw between frames.
+TCP, default port 47475.
+
+```
+client -> "SFv2" + client X25519 public key (32 bytes)
+server -> server X25519 public key (32 bytes)
+both   -> HKDF-SHA256: client->server key, server->client key, 6-digit code
+then encrypted records: [4-byte length][ciphertext + 16-byte tag]
+   plaintext = [type byte][payload]   type 1 = JSON control, 2 = file data
+```
+
+Application messages (inside records):
 
 ```
 sender  -> offer   {id, senderId, senderName, files:[{path,size}]}
 receiver-> accept | reject
-sender  -> file {index,size}  <raw bytes>  fileEnd {index,sha256}   (per file)
+sender  -> file {index,size}  <data records>  fileEnd {index,sha256}   (per file)
 receiver-> result {ok, failures[]}
 ```
 
-Discovery: UDP broadcast on port 47474 every 2 s by devices with Receive on.
+Discovery: UDP broadcast on 47474 every 2 s by devices with Receive on
+(`proto: 2` required).
 
-## Guarantees (and tests)
+## Guarantees (each has a test)
 
+- Confidentiality and integrity on the wire; tampering anywhere is detected
+- Same security code on both ends of an untampered connection
 - Receiver approval before any byte is stored
-- Paths validated with `safeJoin` before accepting an offer (no `..`, no absolute paths)
+- Unsafe paths rejected before accepting an offer
 - Files land in `.sf_partial/` and move into place only after SHA-256 matches
 - Sender reports *completed* only after the receiver confirms verification
-- Duplicates are renamed `name (1).ext`; nothing is overwritten
-- Frame size limits, file-count limit, timeouts on handshake
+- Duplicates renamed `name (1).ext`; nothing overwritten
 
 ## Not implemented
 
-Encryption, authentication, byte-level resume, background service, bandwidth
-control, multiple simultaneous files, folder sending.
+Trusted devices / long-term identity, byte-level resume, background service,
+bandwidth control, parallel files, folder sending.

@@ -18,6 +18,8 @@ PeerInfo? parseAnnouncement(
     final decoded = jsonDecode(utf8.decode(data));
     if (decoded is! Map) return null;
     if (decoded['app'] != 'sharefountain' || decoded['v'] != 1) return null;
+    // Ignore devices running an incompatible (older, unencrypted) version.
+    if (decoded['proto'] != sfProtocolVersion) return null;
     final id = decoded['id'];
     final name = decoded['name'];
     final platform = decoded['platform'];
@@ -133,6 +135,7 @@ class DiscoveryService {
     final bytes = utf8.encode(jsonEncode({
       'app': 'sharefountain',
       'v': 1,
+      'proto': sfProtocolVersion,
       'id': deviceId,
       'name': name,
       'platform': platform,

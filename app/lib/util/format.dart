@@ -11,3 +11,9 @@ String formatBytes(int bytes) {
   final text = value >= 100 ? value.toStringAsFixed(0) : value.toStringAsFixed(1);
   return '$text ${units[unit]}';
 }
+
+/// "123456" -> "123 456" (easier to compare on two screens).
+String formatSecurityCode(String code) {
+  if (code.length != 6) return code;
+  return '${code.substring(0, 3)} ${code.substring(3)}';
+}

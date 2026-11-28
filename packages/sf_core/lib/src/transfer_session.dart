@@ -37,6 +37,11 @@ class TransferSession {
   final int totalBytes;
   final DateTime createdAt;
 
+  /// Six-digit code both devices derive from the encrypted handshake. The
+  /// user compares it on both screens; a mismatch means someone is
+  /// intercepting the connection. Null until the handshake completes.
+  String? securityCode;
+
   TransferState _state = TransferState.queued;
   int _transferredBytes = 0;
   int _retryCount = 0;

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:sf_core/sf_core.dart';
 import 'package:sf_net/sf_net.dart';
@@ -24,6 +26,49 @@ bool settled(TransferSession s) =>
     s.state == TransferState.failed ||
     s.state == TransferState.cancelled ||
     s.state == TransferState.interrupted;
+
+class _Proxy {
+  _Proxy(this.server, this.captured);
+
+  final ServerSocket server;
+  final List<int> captured;
+
+  int get port => server.port;
+}
+
+/// A man-in-the-middle relay that records all traffic and can flip one bit
+/// of the client-to-server stream.
+Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
+  final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  final captured = <int>[];
+  server.listen((client) async {
+    final upstream = await Socket.connect('127.0.0.1', targetPort);
+    var seen = 0;
+    client.listen(
+      (data) {
+        final out = Uint8List.fromList(data);
+        final flip = flipClientByte;
+        if (flip != null && flip >= seen && flip < seen + out.length) {
+          out[flip - seen] ^= 0x01;
+        }
+        seen += out.length;
+        captured.addAll(out);
+        upstream.add(out);
+      },
+      onDone: upstream.close,
+      onError: (Object _) => upstream.destroy(),
+    );
+    upstream.listen(
+      (data) {
+        captured.addAll(data);
+        client.add(data);
+      },
+      onDone: client.close,
+      onError: (Object _) => client.destroy(),
+    );
+  });
+  return _Proxy(server, captured);
+}
 
 void main() {
   late Directory tmp;
@@ -174,28 +219,27 @@ void main() {
 
   test('a wrong checksum is never accepted or saved', () async {
     final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
-    final reader = SocketReader(socket);
-    socket.add(encodeFrame({
+    final channel = await SecureChannel.connect(socket, SocketReader(socket));
+    await channel.sendControl({
       'type': 'offer',
-      'v': 1,
+      'v': sfProtocolVersion,
       'id': 'raw1',
       'senderId': 'x',
       'senderName': 'Raw client',
       'files': [
         {'path': 'x.bin', 'size': 3},
       ],
-    }));
-    final reply = await readFrame(reader);
-    expect(reply['type'], 'accept');
+    });
+    expect((await channel.readControl())['type'], 'accept');
 
-    socket.add(encodeFrame({'type': 'file', 'index': 0, 'size': 3}));
-    socket.add([1, 2, 3]);
-    socket.add(encodeFrame({
+    await channel.sendControl({'type': 'file', 'index': 0, 'size': 3});
+    await channel.sendData([1, 2, 3]);
+    await channel.sendControl({
       'type': 'fileEnd',
       'index': 0,
       'sha256': '0' * 64,
-    }));
-    final result = await readFrame(reader);
+    });
+    final result = await channel.readControl();
     expect(result['type'], 'result');
     expect(result['ok'], false);
     expect(File('${dst.path}/x.bin').existsSync(), isFalse);
@@ -253,5 +297,106 @@ void main() {
     await waitFor(() => settled(session));
     expect(session.state, TransferState.failed);
     expect(session.failureReason, contains('not found'));
+  });
+
+  test('both devices show the same security code', () async {
+    final seen = <TransferSession>[];
+    final sub = receiver.sessions.listen(seen.add);
+    final f = makeFile('a.txt', 100);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    await waitFor(() => seen.isNotEmpty);
+    expect(session.securityCode, matches(RegExp(r'^\d{6}$')));
+    expect(seen.first.securityCode, session.securityCode);
+    await sub.cancel();
+  });
+
+  test('nothing readable crosses the network', () async {
+    const marker = 'SECRET-MARKER-DO-NOT-LEAK-1234567890';
+    final f = File('${src.path}/secret.txt')
+      ..writeAsStringSync(List.filled(2000, marker).join('|'));
+    final proxy = await startProxy(receiver.boundPort);
+    addTearDown(() => proxy.server.close());
+
+    final session = await sender.send(
+      host: '127.0.0.1',
+      port: proxy.port,
+      items: [item(f, 'secret-file-name.txt')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.completed,
+        reason: session.failureReason);
+
+    final wire = latin1.decode(proxy.captured);
+    expect(wire.contains(marker), isFalse, reason: 'file content leaked');
+    expect(wire.contains('secret-file-name'), isFalse,
+        reason: 'file name leaked');
+    expect(wire.contains('Sender'), isFalse, reason: 'device name leaked');
+    expect(File('${dst.path}/secret-file-name.txt').readAsStringSync(),
+        f.readAsStringSync());
+  });
+
+  test('a bit flipped in the offer is detected and nothing is saved',
+      () async {
+    final f = makeFile('a.txt', 100);
+    // 36 handshake bytes + 4 length bytes, then ciphertext.
+    final proxy = await startProxy(receiver.boundPort, flipClientByte: 45);
+    addTearDown(() => proxy.server.close());
+
+    final session = await sender.send(
+      host: '127.0.0.1',
+      port: proxy.port,
+      items: [item(f, 'a.txt')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(File('${dst.path}/a.txt').existsSync(), isFalse);
+  });
+
+  test('a bit flipped inside file data is detected and not completed',
+      () async {
+    final f = makeFile('big.bin', 700 * 1024);
+    final proxy = await startProxy(receiver.boundPort, flipClientByte: 300000);
+    addTearDown(() => proxy.server.close());
+
+    final session = await sender.send(
+      host: '127.0.0.1',
+      port: proxy.port,
+      items: [item(f, 'big.bin')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, isNot(TransferState.completed));
+    expect(File('${dst.path}/big.bin').existsSync(), isFalse);
+    await waitFor(partialAreaEmpty);
+  });
+
+  test('a tampered handshake key leads to failure, not a silent transfer',
+      () async {
+    final f = makeFile('a.txt', 100);
+    // Byte 10 is inside the client's public key.
+    final proxy = await startProxy(receiver.boundPort, flipClientByte: 10);
+    addTearDown(() => proxy.server.close());
+
+    final session = await sender.send(
+      host: '127.0.0.1',
+      port: proxy.port,
+      items: [item(f, 'a.txt')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.failed);
+    expect(File('${dst.path}/a.txt').existsSync(), isFalse);
+  });
+
+  test('a stranger with the right length but wrong magic is dropped',
+      () async {
+    final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+    socket.add(List<int>.filled(40, 0x41));
+    await socket.flush();
+    socket.destroy();
+
+    final f = makeFile('ok.txt', 10);
+    final session = await sendTo([item(f, 'ok.txt')]);
+    await waitFor(() => settled(session));
+    expect(session.state, TransferState.completed);
   });
 }

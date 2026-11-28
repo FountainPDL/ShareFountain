@@ -19,6 +19,13 @@ void _advanceToVerifying(TransferSession s) {
 
 void main() {
   group('TransferSession', () {
+    test('security code is unset until a handshake provides one', () {
+      final s = _session();
+      expect(s.securityCode, isNull);
+      s.securityCode = '123456';
+      expect(s.securityCode, '123456');
+    });
+
     test('starts queued with history', () {
       final s = _session();
       expect(s.state, TransferState.queued);

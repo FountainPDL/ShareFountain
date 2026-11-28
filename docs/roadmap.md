@@ -7,6 +7,15 @@ labelled as such.
 
 Verified green on GitHub Actions (tests + builds).
 
+## Encryption (v0.3.0)
+
+| Item | Status |
+| --- | --- |
+| `SecureChannel` (X25519 + HKDF + ChaCha20-Poly1305), security code | Written, **not yet compiled or run** (syntax-checked only) |
+| Tests: handshake, tamper detection, wire secrecy, bad input | Written, **not yet run** |
+| Approval dialog + transfer cards show the code | Written, **not yet run** |
+| Transfer speed with pure-Dart crypto on phones | **Unmeasured** |
+
 ## Phase 1+2 - Local transfer (v0.2.0)
 
 | Item | Status |
@@ -19,9 +28,7 @@ Verified green on GitHub Actions (tests + builds).
 
 ## Known limits of v0.2.0
 
-- Not encrypted and no authentication: anyone on the same network can see
-  traffic; the only gate is the receiver's approval. Use trusted networks.
-- Integrity (SHA-256) detects corruption, not tampering.
+- Encrypted since v0.3.0, but you must compare the security code each time (no trusted devices yet).
 - App must stay open; no background service. Screen-off may interrupt.
 - Retry restarts from zero (no byte-level resume).
 - Files only (no folder picking yet), picked files are copied to the app cache by Android's picker.
@@ -30,7 +37,7 @@ Verified green on GitHub Actions (tests + builds).
 
 ## Next
 
-1. Encryption + pairing (PIN/QR), device trust
+1. Trusted devices (long-term identity), QR pairing
 2. Foreground service for background transfers, byte-level resume
 3. Folder sending, file manager, previews
 4. Installed apps / APK export

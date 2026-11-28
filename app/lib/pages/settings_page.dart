@@ -110,8 +110,8 @@ class _SettingsPageState extends State<SettingsPage> {
           child: ListTile(
             title: Text(widget.brand.appName),
             subtitle: const Text(
-              'Version 0.2.0\n'
-              'Local Wi-Fi file transfer. Name, tagline and colours come '
+              'Version 0.3.0\n'
+              'Encrypted local Wi-Fi file transfer. Name, tagline and colours come '
               'from assets/config/brand.json.',
             ),
             isThreeLine: true,

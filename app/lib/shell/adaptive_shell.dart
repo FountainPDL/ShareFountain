@@ -76,12 +76,36 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Incoming files'),
-        content: Text(
-          '${offer.senderName} (${offer.senderAddress}) wants to send '
-          '${offer.files.length} file(s), ${formatBytes(offer.totalBytes)}.\n\n'
-          '${offer.files.take(5).map((f) => f.path).join('\n')}'
-          '${offer.files.length > 5 ? '\n...' : ''}',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${offer.senderName} (${offer.senderAddress}) wants to send '
+              '${offer.files.length} file(s), ${formatBytes(offer.totalBytes)}.',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Security code',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
+            Text(
+              formatSecurityCode(offer.securityCode),
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Accept only if the sender\'s screen shows the same code. '
+              'A different code means someone may be intercepting.',
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '${offer.files.take(5).map((f) => f.path).join('\n')}'
+              '${offer.files.length > 5 ? '\n...' : ''}',
+            ),
+          ],
         ),
         actions: [
           TextButton(

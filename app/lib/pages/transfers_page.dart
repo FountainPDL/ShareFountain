@@ -92,6 +92,14 @@ class _SessionCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(outgoing ? 'To ${s.destination}' : 'From ${s.source}'),
             Text(stateLabel(s.state)),
+            if (s.securityCode != null)
+              Text(
+                s.state == TransferState.waitingForApproval
+                    ? 'Encrypted. Security code: '
+                        '${formatSecurityCode(s.securityCode!)} - the other '
+                        'device must show the same code.'
+                    : 'Encrypted (code ${formatSecurityCode(s.securityCode!)})',
+              ),
             if (active) ...[
               const SizedBox(height: 8),
               LinearProgressIndicator(

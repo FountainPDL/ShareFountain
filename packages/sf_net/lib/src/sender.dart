@@ -6,6 +6,7 @@ import 'package:sf_core/sf_core.dart';
 
 import 'models.dart';
 import 'protocol.dart';
+import 'secure_channel.dart';
 import 'socket_reader.dart';
 
 class _Cancelled implements Exception {
@@ -146,8 +147,12 @@ class TransferSender {
       if (c.cancelled) throw const _Cancelled();
       socket.setOption(SocketOption.tcpNoDelay, true);
       final reader = SocketReader(socket);
+      final channel = await SecureChannel.connect(socket, reader)
+          .timeout(const Duration(seconds: 15));
+      s.securityCode = channel.securityCode;
+      _emit(s);
 
-      socket.add(encodeFrame({
+      await channel.sendControl({
         'type': 'offer',
         'v': sfProtocolVersion,
         'id': '${s.id}-${s.retryCount}',
@@ -157,13 +162,12 @@ class TransferSender {
           for (final item in c.items)
             {'path': item.relativePath, 'size': item.size},
         ],
-      }));
-      await socket.flush();
+      });
       s.transitionTo(TransferState.waitingForApproval);
       _emit(s);
 
       final reply =
-          await readFrame(reader).timeout(const Duration(seconds: 150));
+          await channel.readControl().timeout(const Duration(seconds: 150));
       if (reply['type'] == 'reject') {
         s.transitionTo(
           TransferState.failed,
@@ -183,7 +187,7 @@ class TransferSender {
       var lastEmit = DateTime.now();
       for (var i = 0; i < c.items.length; i++) {
         final item = c.items[i];
-        socket.add(encodeFrame({'type': 'file', 'index': i, 'size': item.size}));
+        await channel.sendControl({'type': 'file', 'index': i, 'size': item.size});
         final hasher = IncrementalSha256();
         final raf = await File(item.absolutePath).open();
         try {
@@ -199,8 +203,7 @@ class TransferSender {
               throw StateError('File shrank while sending: ${item.relativePath}');
             }
             hasher.add(chunk);
-            socket.add(chunk);
-            await socket.flush();
+            await channel.sendData(chunk);
             remaining -= chunk.length;
             sent += chunk.length;
             final now = DateTime.now();
@@ -213,20 +216,19 @@ class TransferSender {
         } finally {
           await raf.close();
         }
-        socket.add(encodeFrame({
+        await channel.sendControl({
           'type': 'fileEnd',
           'index': i,
           'sha256': hasher.close(),
-        }));
+        });
       }
-      await socket.flush();
 
       if (c.cancelled) return;
       s.updateProgress(sent);
       s.transitionTo(TransferState.verifying);
       _emit(s);
       final result =
-          await readFrame(reader).timeout(const Duration(seconds: 120));
+          await channel.readControl().timeout(const Duration(seconds: 120));
       if (result['type'] != 'result') {
         throw const ProtocolException('Unexpected final reply');
       }
@@ -264,6 +266,7 @@ class TransferSender {
     }
     if (error is ConnectionClosedException) return 'Connection lost.';
     if (error is ProtocolException) return error.message;
+    if (error is SecureChannelException) return error.message;
     if (error is StateError) return error.message;
     return '$error';
   }

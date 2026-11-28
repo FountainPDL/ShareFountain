@@ -214,8 +214,10 @@ class _SendPageState extends State<SendPage> {
             ),
             const SizedBox(height: 8),
             const Text(
-              'The other device must approve the transfer. Keep both apps '
-              'open and on the same Wi-Fi or hotspot until it finishes.',
+              'The other device must approve the transfer. Both screens show a '
+              'security code: check that it matches before accepting. Keep '
+              'both apps open and on the same Wi-Fi or hotspot until it '
+              'finishes.',
             ),
           ],
         );

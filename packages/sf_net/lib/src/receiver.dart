@@ -6,6 +6,7 @@ import 'package:sf_core/sf_core.dart';
 
 import 'models.dart';
 import 'protocol.dart';
+import 'secure_channel.dart';
 import 'socket_reader.dart';
 
 /// Accepts incoming transfers over TCP.
@@ -87,13 +88,20 @@ class TransferReceiver {
 
   Future<void> _handle(Socket socket) async {
     final reader = SocketReader(socket);
+    SecureChannel? channel;
     TransferSession? session;
     Directory? partialDir;
     try {
       socket.setOption(SocketOption.tcpNoDelay, true);
-      final frame =
-          await readFrame(reader).timeout(const Duration(seconds: 15));
-      final offer = _parseOffer(frame, socket.remoteAddress.address);
+      final ch = await SecureChannel.accept(socket, reader)
+          .timeout(const Duration(seconds: 15));
+      channel = ch;
+      final frame = await ch.readControl().timeout(const Duration(seconds: 15));
+      final offer = _parseOffer(
+        frame,
+        socket.remoteAddress.address,
+        ch.securityCode,
+      );
 
       final s = TransferSession(
         id: offer.id,
@@ -103,7 +111,7 @@ class TransferReceiver {
         source: '${offer.senderName} (${offer.senderAddress})',
         destination: 'This device',
         totalBytes: offer.totalBytes,
-      );
+      )..securityCode = ch.securityCode;
       session = s;
       s.transitionTo(TransferState.preparing);
       s.transitionTo(TransferState.connecting);
@@ -117,8 +125,7 @@ class TransferReceiver {
         accepted = false;
       }
       if (!accepted) {
-        socket.add(encodeFrame({'type': 'reject', 'reason': 'declined'}));
-        await socket.flush();
+        await ch.sendControl({'type': 'reject', 'reason': 'declined'});
         s.transitionTo(TransferState.cancelled);
         _emit(s);
         return;
@@ -128,12 +135,12 @@ class TransferReceiver {
       partialDir = Directory(p.join(root, '.sf_partial', _safeId(offer.id)));
       await partialDir.create(recursive: true);
 
-      socket.add(encodeFrame({
+      await ch.sendControl({
         'type': 'accept',
         'v': sfProtocolVersion,
         'receiverId': deviceId,
         'receiverName': deviceName,
-      }));
+      });
       s.transitionTo(TransferState.transferring);
       _emit(s);
 
@@ -143,7 +150,7 @@ class TransferReceiver {
 
       for (var i = 0; i < offer.files.length; i++) {
         final file = offer.files[i];
-        final head = await readFrame(reader);
+        final head = await ch.readControl();
         if (head['type'] != 'file' ||
             head['index'] != i ||
             head['size'] != file.size) {
@@ -156,7 +163,7 @@ class TransferReceiver {
         final hasher = IncrementalSha256();
         var sinceFlush = 0;
         try {
-          await reader.readChunks(file.size, (chunk) async {
+          await ch.readData(file.size, (chunk) async {
             hasher.add(chunk);
             sink.add(chunk);
             transferred += chunk.length;
@@ -176,7 +183,7 @@ class TransferReceiver {
           await sink.close();
         }
 
-        final trailer = await readFrame(reader);
+        final trailer = await ch.readControl();
         if (trailer['type'] != 'fileEnd' || trailer['index'] != i) {
           throw const ProtocolException('Unexpected file trailer');
         }
@@ -197,20 +204,20 @@ class TransferReceiver {
       s.transitionTo(TransferState.verifying);
       _emit(s);
       final ok = failures.isEmpty;
-      socket.add(encodeFrame({
+      await ch.sendControl({
         'type': 'result',
         'ok': ok,
         'failures': failures,
-      }));
-      await socket.flush();
+      });
       s.finishVerification(matches: ok);
       _emit(s);
     } on Object catch (error) {
       final s = session;
       if (s == null) {
+        // Handshake or offer failed. If the encrypted channel exists, tell
+        // the peer why; otherwise just drop the connection.
         try {
-          socket.add(encodeFrame({'type': 'reject', 'reason': 'invalid'}));
-          await socket.flush();
+          await channel?.sendControl({'type': 'reject', 'reason': 'invalid'});
         } on Object {
           // The peer is gone; nothing more to do.
         }
@@ -279,7 +286,11 @@ class TransferReceiver {
     }
   }
 
-  IncomingOffer _parseOffer(Map<String, Object?> frame, String address) {
+  IncomingOffer _parseOffer(
+    Map<String, Object?> frame,
+    String address,
+    String securityCode,
+  ) {
     if (frame['type'] != 'offer' || frame['v'] != sfProtocolVersion) {
       throw const ProtocolException('Unsupported request');
     }
@@ -317,6 +328,7 @@ class TransferReceiver {
       senderName:
           senderName.length > 64 ? senderName.substring(0, 64) : senderName,
       senderAddress: address,
+      securityCode: securityCode,
       files: files,
     );
   }

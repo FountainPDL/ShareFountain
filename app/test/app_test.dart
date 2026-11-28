@@ -4,6 +4,7 @@ import 'package:share_fountain/app.dart';
 import 'package:share_fountain/config/brand_config.dart';
 import 'package:share_fountain/services/app_services.dart';
 import 'package:share_fountain/settings/app_settings.dart';
+import 'package:share_fountain/util/format.dart';
 
 // The engine is disabled in widget tests: no sockets, no disk, no plugins.
 Widget _app([AppSettings? settings]) => ShareFountainApp(
@@ -47,6 +48,20 @@ void main() {
       expect(brand.appName, 'Other');
       expect(brand.tagline, 'Hi');
       expect(brand.seedColor, const Color(0xFF112233));
+    });
+  });
+
+  group('formatting', () {
+    test('security code is grouped for easy comparison', () {
+      expect(formatSecurityCode('123456'), '123 456');
+      expect(formatSecurityCode('000042'), '000 042');
+      expect(formatSecurityCode('12'), '12');
+    });
+
+    test('byte sizes', () {
+      expect(formatBytes(0), '0 B');
+      expect(formatBytes(1536), '1.5 KB');
+      expect(formatBytes(5 * 1024 * 1024), '5.0 MB');
     });
   });
 
