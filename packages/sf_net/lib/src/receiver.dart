@@ -93,6 +93,7 @@ class TransferReceiver {
     Directory? partialDir;
     try {
       socket.setOption(SocketOption.tcpNoDelay, true);
+      unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
       final ch = await SecureChannel.accept(socket, reader)
           .timeout(const Duration(seconds: 15));
       channel = ch;

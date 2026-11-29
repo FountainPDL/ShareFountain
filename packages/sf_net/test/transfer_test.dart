@@ -41,8 +41,36 @@ class _Proxy {
 Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   final captured = <int>[];
+
+  // Writes and closes on a connection the other side may already have torn
+  // down must never throw: that is exactly what happens when the receiver
+  // rejects tampered data.
+  void safeAdd(Socket socket, List<int> data) {
+    try {
+      socket.add(data);
+    } on Object {
+      // Peer already gone.
+    }
+  }
+
+  void safeClose(Socket socket) {
+    socket.close().then<void>((_) {}, onError: (Object _) {});
+  }
+
+  void observe(Socket socket) {
+    socket.done.then<void>((_) {}, onError: (Object _) {});
+  }
+
   server.listen((client) async {
-    final upstream = await Socket.connect('127.0.0.1', targetPort);
+    observe(client);
+    final Socket upstream;
+    try {
+      upstream = await Socket.connect('127.0.0.1', targetPort);
+    } on Object {
+      client.destroy();
+      return;
+    }
+    observe(upstream);
     var seen = 0;
     client.listen(
       (data) {
@@ -53,17 +81,17 @@ Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
         }
         seen += out.length;
         captured.addAll(out);
-        upstream.add(out);
+        safeAdd(upstream, out);
       },
-      onDone: upstream.close,
+      onDone: () => safeClose(upstream),
       onError: (Object _) => upstream.destroy(),
     );
     upstream.listen(
       (data) {
         captured.addAll(data);
-        client.add(data);
+        safeAdd(client, data);
       },
-      onDone: client.close,
+      onDone: () => safeClose(client),
       onError: (Object _) => client.destroy(),
     );
   });

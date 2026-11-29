@@ -144,6 +144,10 @@ class TransferSender {
         timeout: const Duration(seconds: 8),
       );
       c.socket = socket;
+      // A write to a closed connection completes `done` with an error. We
+      // already handle failures through flush(); observing `done` stops the
+      // same error from also surfacing as an unhandled exception.
+      unawaited(socket.done.then<void>((_) {}, onError: (Object _) {}));
       if (c.cancelled) throw const _Cancelled();
       socket.setOption(SocketOption.tcpNoDelay, true);
       final reader = SocketReader(socket);
