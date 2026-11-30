@@ -104,6 +104,10 @@ void main() {
   late Directory dst;
   late TransferReceiver receiver;
   late TransferSender sender;
+  late DeviceIdentity rxIdentity;
+  late DeviceIdentity txIdentity;
+  final trusted = <String>{};
+  final offers = <IncomingOffer>[];
   var acceptOffers = true;
   Completer<bool>? hold;
   final rnd = Random(7);
@@ -131,11 +135,18 @@ void main() {
     dst = Directory('${tmp.path}/dst')..createSync();
     acceptOffers = true;
     hold = null;
+    trusted.clear();
+    offers.clear();
+    rxIdentity = await DeviceIdentity.generate();
+    txIdentity = await DeviceIdentity.generate();
     receiver = TransferReceiver(
       deviceId: 'rx',
       deviceName: 'Receiver',
       destination: () async => dst.path,
+      identity: rxIdentity,
+      isTrusted: trusted.contains,
       onOffer: (offer) async {
+        offers.add(offer);
         final h = hold;
         if (h != null) return h.future;
         return acceptOffers;
@@ -143,7 +154,12 @@ void main() {
       port: 0,
     );
     await receiver.start();
-    sender = TransferSender(deviceId: 'tx', deviceName: 'Sender');
+    sender = TransferSender(
+      deviceId: 'tx',
+      deviceName: 'Sender',
+      identity: txIdentity,
+      isTrusted: trusted.contains,
+    );
   });
 
   tearDown(() async {
@@ -248,6 +264,7 @@ void main() {
   test('a wrong checksum is never accepted or saved', () async {
     final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
     final channel = await SecureChannel.connect(socket, SocketReader(socket));
+    await channel.exchangeIdentity(await DeviceIdentity.generate());
     await channel.sendControl({
       'type': 'offer',
       'v': sfProtocolVersion,
@@ -426,5 +443,50 @@ void main() {
     final session = await sendTo([item(f, 'ok.txt')]);
     await waitFor(() => settled(session));
     expect(session.state, TransferState.completed);
+  });
+
+  test('both sides learn each other\'s proven identity and name', () async {
+    final seen = <TransferSession>[];
+    final sub = receiver.sessions.listen(seen.add);
+    final f = makeFile('a.txt', 100);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    await waitFor(() => seen.isNotEmpty);
+
+    expect(session.peerFingerprint, await rxIdentity.fingerprint);
+    expect(seen.first.peerFingerprint, await txIdentity.fingerprint);
+    expect(session.peerName, 'Receiver');
+    expect(seen.first.peerName, 'Sender');
+    await sub.cancel();
+  });
+
+  test('unknown devices are untrusted; trusted ones are recognised', () async {
+    final f = makeFile('a.txt', 100);
+    final first = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(first));
+    expect(first.peerTrusted, isFalse);
+    expect(offers.single.trusted, isFalse);
+
+    // The user chooses to trust both devices.
+    trusted
+      ..add(await rxIdentity.fingerprint)
+      ..add(await txIdentity.fingerprint);
+
+    final second = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(second));
+    expect(second.state, TransferState.completed);
+    expect(second.peerTrusted, isTrue);
+    expect(offers.last.trusted, isTrue);
+    expect(offers.last.senderFingerprint, await txIdentity.fingerprint);
+  });
+
+  test('trusting only one side does not mark the other as trusted',
+      () async {
+    trusted.add(await txIdentity.fingerprint); // receiver knows the sender
+    final f = makeFile('a.txt', 100);
+    final session = await sendTo([item(f, 'a.txt')]);
+    await waitFor(() => settled(session));
+    expect(offers.single.trusted, isTrue);
+    expect(session.peerTrusted, isFalse); // sender does not know the receiver
   });
 }

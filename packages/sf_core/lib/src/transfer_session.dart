@@ -42,6 +42,17 @@ class TransferSession {
   /// intercepting the connection. Null until the handshake completes.
   String? securityCode;
 
+  /// The other device's long-term identity (hex SHA-256 of its public key),
+  /// proven during the handshake. Null until then.
+  String? peerFingerprint;
+
+  /// The other device's display name (as it announced itself).
+  String? peerName;
+
+  /// True when [peerFingerprint] is in the user's trusted-devices list, so
+  /// the security code comparison is not needed.
+  bool peerTrusted = false;
+
   TransferState _state = TransferState.queued;
   int _transferredBytes = 0;
   int _retryCount = 0;

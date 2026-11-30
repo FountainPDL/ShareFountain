@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sf_core/sf_core.dart';
 
+import 'identity.dart';
 import 'models.dart';
 import 'protocol.dart';
 import 'secure_channel.dart';
@@ -22,6 +23,8 @@ class TransferReceiver {
     required this.deviceName,
     required this.destination,
     required this.onOffer,
+    required this.identity,
+    this.isTrusted,
     this.duplicatePolicy = DuplicatePolicy.keepBoth,
     this.port = defaultTransferPort,
     this.approvalTimeout = const Duration(seconds: 120),
@@ -35,6 +38,12 @@ class TransferReceiver {
 
   /// Asks the user whether to accept. Returning false rejects.
   final OfferHandler onOffer;
+
+  /// This device's permanent identity, proven to every sender.
+  final DeviceIdentity identity;
+
+  /// Whether a sender's fingerprint is already trusted by the user.
+  final bool Function(String fingerprint)? isTrusted;
 
   /// replace, skip and keepBoth are honoured; other policies fall back to
   /// keepBoth in this version.
@@ -97,11 +106,17 @@ class TransferReceiver {
       final ch = await SecureChannel.accept(socket, reader)
           .timeout(const Duration(seconds: 15));
       channel = ch;
+      final peer = await ch
+          .exchangeIdentity(identity)
+          .timeout(const Duration(seconds: 15));
+      final trusted = isTrusted?.call(peer.fingerprint) ?? false;
       final frame = await ch.readControl().timeout(const Duration(seconds: 15));
       final offer = _parseOffer(
         frame,
         socket.remoteAddress.address,
         ch.securityCode,
+        peer.fingerprint,
+        trusted,
       );
 
       final s = TransferSession(
@@ -112,7 +127,11 @@ class TransferReceiver {
         source: '${offer.senderName} (${offer.senderAddress})',
         destination: 'This device',
         totalBytes: offer.totalBytes,
-      )..securityCode = ch.securityCode;
+      )
+        ..securityCode = ch.securityCode
+        ..peerFingerprint = peer.fingerprint
+        ..peerName = offer.senderName
+        ..peerTrusted = trusted;
       session = s;
       s.transitionTo(TransferState.preparing);
       s.transitionTo(TransferState.connecting);
@@ -291,6 +310,8 @@ class TransferReceiver {
     Map<String, Object?> frame,
     String address,
     String securityCode,
+    String senderFingerprint,
+    bool trusted,
   ) {
     if (frame['type'] != 'offer' || frame['v'] != sfProtocolVersion) {
       throw const ProtocolException('Unsupported request');
@@ -330,6 +351,8 @@ class TransferReceiver {
           senderName.length > 64 ? senderName.substring(0, 64) : senderName,
       senderAddress: address,
       securityCode: securityCode,
+      senderFingerprint: senderFingerprint,
+      trusted: trusted,
       files: files,
     );
   }

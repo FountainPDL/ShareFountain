@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:sf_net/sf_net.dart' show formatFingerprint;
 
+import '../config/app_version.dart';
 import '../config/brand_config.dart';
 import '../services/app_services.dart';
 import '../settings/app_settings.dart';
@@ -104,15 +106,65 @@ class _SettingsPageState extends State<SettingsPage> {
           },
         ),
         const SizedBox(height: 24),
+        Text('Trusted devices', style: text.titleLarge),
+        const SizedBox(height: 8),
+        ListenableBuilder(
+          listenable: services,
+          builder: (context, _) {
+            final devices = services.trustedDevices.entries.toList();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (services.ownFingerprint != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: SelectableText(
+                      'This device\'s ID: '
+                      '${formatFingerprint(services.ownFingerprint!)}',
+                    ),
+                  ),
+                if (devices.isEmpty)
+                  const Text('No trusted devices yet.')
+                else
+                  for (final entry in devices)
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.verified_user),
+                        title: Text(entry.value),
+                        subtitle: Text('ID ${formatFingerprint(entry.key)}'),
+                        trailing: IconButton(
+                          tooltip: 'Remove trust',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () => services.untrustDevice(entry.key),
+                        ),
+                      ),
+                    ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Accept from trusted devices automatically'),
+                  subtitle: const Text(
+                    'Trusted devices can send you files without you tapping '
+                    'Accept. Off by default.',
+                  ),
+                  value: services.autoAcceptTrusted,
+                  onChanged: services.engineAvailable
+                      ? (v) => services.setAutoAcceptTrusted(v)
+                      : null,
+                ),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 24),
         Text('About', style: text.titleLarge),
         const SizedBox(height: 8),
         Card(
           child: ListTile(
             title: Text(widget.brand.appName),
-            subtitle: const Text(
-              'Version 0.3.0\n'
-              'Encrypted local Wi-Fi file transfer. Name, tagline and colours come '
-              'from assets/config/brand.json.',
+            subtitle: Text(
+              'Version $appVersion\n'
+              'Encrypted local Wi-Fi file transfer. Name, tagline and colours '
+              'come from assets/config/brand.json.',
             ),
             isThreeLine: true,
           ),

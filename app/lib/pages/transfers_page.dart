@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sf_core/sf_core.dart';
+import 'package:sf_net/sf_net.dart' show formatFingerprint;
 
 import '../services/app_services.dart';
 import '../util/format.dart';
@@ -92,13 +93,21 @@ class _SessionCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(outgoing ? 'To ${s.destination}' : 'From ${s.source}'),
             Text(stateLabel(s.state)),
+            if (s.peerFingerprint != null)
+              Text(
+                s.peerTrusted
+                    ? 'Trusted device${s.peerName == null ? '' : ': ${s.peerName}'}'
+                    : 'New device - ID ${formatFingerprint(s.peerFingerprint!)}',
+              ),
             if (s.securityCode != null)
               Text(
-                s.state == TransferState.waitingForApproval
-                    ? 'Encrypted. Security code: '
-                        '${formatSecurityCode(s.securityCode!)} - the other '
-                        'device must show the same code.'
-                    : 'Encrypted (code ${formatSecurityCode(s.securityCode!)})',
+                s.peerTrusted
+                    ? 'Encrypted (identity verified, no code check needed)'
+                    : s.state == TransferState.waitingForApproval
+                        ? 'Encrypted. Security code: '
+                            '${formatSecurityCode(s.securityCode!)} - the '
+                            'other device must show the same code.'
+                        : 'Encrypted (code ${formatSecurityCode(s.securityCode!)})',
               ),
             if (active) ...[
               const SizedBox(height: 8),
@@ -121,7 +130,7 @@ class _SessionCard extends StatelessWidget {
             if (s.failureReason != null)
               Text(s.failureReason!, style: TextStyle(color: scheme.error)),
             if (s.retryCount > 0) Text('Retries: ${s.retryCount}'),
-            if (outgoing) _actions(),
+            _actions(),
           ],
         ),
       ),
@@ -133,22 +142,31 @@ class _SessionCard extends StatelessWidget {
     return Wrap(
       spacing: 8,
       children: [
-        if (s.state == TransferState.transferring)
+        if (outgoing && s.state == TransferState.transferring)
           TextButton(
             onPressed: () => services.pause(s.id),
             child: const Text('Pause'),
           ),
-        if (s.state == TransferState.paused)
+        if (outgoing && s.state == TransferState.paused)
           TextButton(
             onPressed: () => services.resume(s.id),
             child: const Text('Resume'),
           ),
-        if (s.state.isRetryable)
+        if (outgoing && s.state.isRetryable)
           TextButton(
             onPressed: () => services.retry(s.id),
             child: const Text('Retry'),
           ),
-        if (!s.state.isTerminal && s.state.canMoveTo(TransferState.cancelled))
+        if (s.state == TransferState.completed &&
+            s.peerFingerprint != null &&
+            !s.peerTrusted)
+          TextButton(
+            onPressed: () => services.trustFromSession(s),
+            child: const Text('Trust this device'),
+          ),
+        if (outgoing &&
+            !s.state.isTerminal &&
+            s.state.canMoveTo(TransferState.cancelled))
           TextButton(
             onPressed: () => services.cancel(s.id),
             child: const Text('Cancel'),

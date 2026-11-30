@@ -4,11 +4,12 @@
 
 **Send · Receive · Share · More** — a universal file-transfer ecosystem built with Flutter for Android, iOS, Windows, macOS, Linux and the web.
 
-> **Status: v0.3.0.** Send and receive files between devices on the same
+> **Status: v0.4.0.** Send and receive files between devices on the same
 > Wi-Fi or hotspot (Android build). Transfers are encrypted, approved by the
-> receiver after comparing a security code, and verified with SHA-256.
-> **Not yet:** trusted devices, QR pairing, folders, background transfer,
-> file manager, app sharing, iOS. See
+> receiver and verified with SHA-256. New devices are checked with a security
+> code; devices you trust are recognised by a cryptographic identity.
+> **Not yet:** QR pairing, folders, background transfer, file manager, app
+> sharing, iOS. See
 > [docs/roadmap.md](docs/roadmap.md) for exactly what is done and what is not.
 
 ## How this project is built
@@ -24,7 +25,7 @@ scripts/monitor-share-fountain.sh --logs       # status, failed logs, artifacts
 scripts/download-share-fountain.sh android     # APK -> Downloads/ShareFountain
 ```
 
-**One-time, before your first v0.2.0 APK:** `scripts/signing-share-fountain.sh create`
+**One-time, before your first APK:** `scripts/signing-share-fountain.sh create`
 (creates the permanent signing key so every update installs over the last one).
 
 Full guide: [docs/build-and-release.md](docs/build-and-release.md).

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version without the leading v (for example 0.1.0). Must match app/pubspec.yaml."
+        description: "Version without the leading v (X.Y.Z). Must match app/pubspec.yaml; run scripts/bump-version.sh first."
         required: true
         type: string
       draft:

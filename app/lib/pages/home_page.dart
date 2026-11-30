@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:sf_core/sf_core.dart';
 
+import '../config/app_version.dart';
 import '../config/brand_config.dart';
 import '../platform/platform_detect.dart';
 import 'page_scaffold.dart';
@@ -94,15 +95,14 @@ class HomePage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Project status', style: text.titleMedium),
+                Text('Version $appVersion', style: text.titleMedium),
                 const SizedBox(height: 8),
                 const Text(
-                  'Version 0.3.0: send and receive files between devices on '
-                  'the same Wi-Fi or hotspot. Transfers are encrypted, need '
-                  'the receiver\'s approval and a matching security code, and '
-                  'are verified with SHA-256. Not built yet: folders, QR '
-                  'pairing, trusted devices, background transfer, file '
-                  'manager and app sharing.',
+                  'Send and receive files between devices on the same Wi-Fi '
+                  'or hotspot. Transfers are encrypted, need the receiver\'s '
+                  'approval and are verified with SHA-256. Not built yet: '
+                  'folders, QR pairing, background transfer, file manager '
+                  'and app sharing.',
                 ),
               ],
             ),

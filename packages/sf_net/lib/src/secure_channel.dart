@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:cryptography/cryptography.dart';
 
+import 'identity.dart';
 import 'protocol.dart';
 import 'socket_reader.dart';
 
@@ -24,7 +25,7 @@ class SecureRecord {
   final Uint8List payload;
 }
 
-const List<int> _magic = [0x53, 0x46, 0x76, 0x32]; // "SFv2"
+const List<int> _magic = [0x53, 0x46, 0x76, 0x33]; // "SFv3"
 const int _typeControl = 1;
 const int _typeData = 2;
 const int _tagBytes = 16;
@@ -50,11 +51,15 @@ class SecureChannel {
     required SocketReader reader,
     required SecretKey sendKey,
     required SecretKey receiveKey,
+    required List<int> transcript,
+    required bool isClient,
     required this.securityCode,
   })  : _sink = sink,
         _reader = reader,
         _sendKey = sendKey,
-        _receiveKey = receiveKey;
+        _receiveKey = receiveKey,
+        _transcript = transcript,
+        _isClient = isClient;
 
   static final Chacha20 _cipher = Chacha20.poly1305Aead();
 
@@ -62,6 +67,11 @@ class SecureChannel {
   final SocketReader _reader;
   final SecretKey _sendKey;
   final SecretKey _receiveKey;
+
+  /// Client public key followed by server public key. Identity proofs sign
+  /// this, which ties each identity to exactly this key exchange.
+  final List<int> _transcript;
+  final bool _isClient;
   int _sendCounter = 0;
   int _receiveCounter = 0;
 
@@ -94,7 +104,7 @@ class SecureChannel {
     for (var i = 0; i < _magic.length; i++) {
       if (head[i] != _magic[i]) {
         throw const SecureChannelException(
-          'Not a Share Fountain v2 connection',
+          'Not a Share Fountain v3 connection',
         );
       }
     }
@@ -138,9 +148,9 @@ class SecureChannel {
           info: utf8.encode(label),
         );
 
-    final clientToServer = await derive('sharefountain v2 client->server');
-    final serverToClient = await derive('sharefountain v2 server->client');
-    final sasBytes = await (await derive('sharefountain v2 code')).extractBytes();
+    final clientToServer = await derive('sharefountain v3 client->server');
+    final serverToClient = await derive('sharefountain v3 server->client');
+    final sasBytes = await (await derive('sharefountain v3 code')).extractBytes();
 
     // Arithmetic instead of shifts so the result is identical on every
     // platform (JavaScript bit operations are 32-bit signed).
@@ -155,6 +165,8 @@ class SecureChannel {
       reader: reader,
       sendKey: isClient ? clientToServer : serverToClient,
       receiveKey: isClient ? serverToClient : clientToServer,
+      transcript: salt,
+      isClient: isClient,
       securityCode: code,
     );
   }
@@ -208,6 +220,69 @@ class SecureChannel {
     out.setRange(4 + cipherText.length, out.length, tag);
     _sink.add(out);
     await _sink.flush();
+  }
+
+  List<int> _identityMessage({required bool signerIsClient}) => [
+        ...utf8.encode('sharefountain v3 identity|'),
+        signerIsClient ? 1 : 2,
+        ..._transcript,
+      ];
+
+  /// Our identity proof: a signature over this connection's transcript.
+  Future<Map<String, Object?>> createIdentityProof(
+    DeviceIdentity identity,
+  ) async {
+    final signature =
+        await identity.sign(_identityMessage(signerIsClient: _isClient));
+    return {
+      'type': 'identity',
+      'key': base64Encode(identity.publicKey),
+      'sig': base64Encode(signature),
+    };
+  }
+
+  /// Verifies the peer's proof. A proof copied from another connection fails
+  /// because the transcript (the ephemeral keys) differs.
+  Future<PeerIdentity> verifyIdentityProof(Map<String, Object?> proof) async {
+    final parsed = _parseProof(proof);
+    final key = parsed.key;
+    final signature = parsed.signature;
+    final valid = await DeviceIdentity.verify(
+      key,
+      _identityMessage(signerIsClient: !_isClient),
+      signature,
+    );
+    if (!valid) {
+      throw const SecureChannelException('Peer identity proof is invalid');
+    }
+    return PeerIdentity(Uint8List.fromList(key), await fingerprintOf(key));
+  }
+
+  static ({List<int> key, List<int> signature}) _parseProof(
+    Map<String, Object?> proof,
+  ) {
+    try {
+      if (proof['type'] != 'identity') throw const FormatException();
+      final key = base64Decode(proof['key']! as String);
+      final signature = base64Decode(proof['sig']! as String);
+      if (key.length == 32 && signature.length == 64) {
+        return (key: key, signature: signature);
+      }
+    } on Object {
+      // Fall through to the single error below.
+    }
+    throw const SecureChannelException('Malformed identity proof');
+  }
+
+  /// Both sides prove who they are. The client speaks first.
+  Future<PeerIdentity> exchangeIdentity(DeviceIdentity identity) async {
+    if (_isClient) {
+      await sendControl(await createIdentityProof(identity));
+      return verifyIdentityProof(await readControl());
+    }
+    final peer = await verifyIdentityProof(await readControl());
+    await sendControl(await createIdentityProof(identity));
+    return peer;
   }
 
   /// Sends one JSON control message. Calls must be awaited one at a time.

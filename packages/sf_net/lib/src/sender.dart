@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:sf_core/sf_core.dart';
 
+import 'identity.dart';
 import 'models.dart';
 import 'protocol.dart';
 import 'secure_channel.dart';
@@ -31,10 +32,21 @@ class _Control {
 /// file's SHA-256 matched. Pause, resume, cancel and retry are supported;
 /// a retry restarts the whole transfer (byte-level resume is not implemented).
 class TransferSender {
-  TransferSender({required this.deviceId, required this.deviceName});
+  TransferSender({
+    required this.deviceId,
+    required this.deviceName,
+    required this.identity,
+    this.isTrusted,
+  });
 
   final String deviceId;
   final String deviceName;
+
+  /// This device's permanent identity, proven to every receiver.
+  final DeviceIdentity identity;
+
+  /// Whether a receiver's fingerprint is already trusted by the user.
+  final bool Function(String fingerprint)? isTrusted;
 
   final Map<String, _Control> _controls = {};
   final StreamController<TransferSession> _sessions =
@@ -154,6 +166,11 @@ class TransferSender {
       final channel = await SecureChannel.connect(socket, reader)
           .timeout(const Duration(seconds: 15));
       s.securityCode = channel.securityCode;
+      final peer = await channel
+          .exchangeIdentity(identity)
+          .timeout(const Duration(seconds: 15));
+      s.peerFingerprint = peer.fingerprint;
+      s.peerTrusted = isTrusted?.call(peer.fingerprint) ?? false;
       _emit(s);
 
       await channel.sendControl({
@@ -184,6 +201,12 @@ class TransferSender {
         throw const ProtocolException('Unexpected reply from receiver');
       }
 
+      final receiverName = reply['receiverName'];
+      if (receiverName is String && receiverName.isNotEmpty) {
+        s.peerName = receiverName.length > 64
+            ? receiverName.substring(0, 64)
+            : receiverName;
+      }
       s.transitionTo(TransferState.transferring);
       _emit(s);
 

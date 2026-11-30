@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sf_core/sf_core.dart';
 import 'package:share_fountain/app.dart';
 import 'package:share_fountain/config/brand_config.dart';
 import 'package:share_fountain/services/app_services.dart';
@@ -7,10 +8,11 @@ import 'package:share_fountain/settings/app_settings.dart';
 import 'package:share_fountain/util/format.dart';
 
 // The engine is disabled in widget tests: no sockets, no disk, no plugins.
-Widget _app([AppSettings? settings]) => ShareFountainApp(
+Widget _app([AppSettings? settings, AppServices? services]) =>
+    ShareFountainApp(
       brand: BrandConfig.defaults,
       settings: settings ?? AppSettings(),
-      services: AppServices(enableEngine: false),
+      services: services ?? AppServices(enableEngine: false),
     );
 
 /// A destination label inside the open navigation drawer (the same word can
@@ -48,6 +50,69 @@ void main() {
       expect(brand.appName, 'Other');
       expect(brand.tagline, 'Hi');
       expect(brand.seedColor, const Color(0xFF112233));
+    });
+  });
+
+  group('trusted devices', () {
+    test('trust, list and remove', () async {
+      final services = AppServices(enableEngine: false);
+      expect(services.isTrusted('abc'), isFalse);
+      await services.trustDevice('abc', '  Pixel ');
+      expect(services.isTrusted('abc'), isTrue);
+      expect(services.trustedDevices['abc'], 'Pixel');
+      await services.untrustDevice('abc');
+      expect(services.isTrusted('abc'), isFalse);
+      expect(services.trustedDevices, isEmpty);
+    });
+
+    test('a blank name gets a placeholder and an empty id is ignored',
+        () async {
+      final services = AppServices(enableEngine: false);
+      await services.trustDevice('abc', '   ');
+      expect(services.trustedDevices['abc'], 'Unnamed device');
+      await services.trustDevice('', 'Nobody');
+      expect(services.trustedDevices.length, 1);
+    });
+
+    test('the exposed map cannot be edited from outside', () {
+      final services = AppServices(enableEngine: false);
+      expect(() => services.trustedDevices['x'] = 'y', throwsUnsupportedError);
+    });
+
+    test('trustFromSession uses the proven identity and name', () async {
+      final services = AppServices(enableEngine: false);
+      final session = TransferSession(
+        id: 's',
+        label: 'f',
+        source: 'a',
+        destination: 'b',
+        totalBytes: 1,
+      )
+        ..peerFingerprint = 'f' * 64
+        ..peerName = 'Pixel 9';
+      await services.trustFromSession(session);
+      expect(services.isTrusted('f' * 64), isTrue);
+      expect(services.trustedDevices['f' * 64], 'Pixel 9');
+      expect(session.peerTrusted, isTrue);
+    });
+
+    test('trustFromSession ignores sessions with no proven identity',
+        () async {
+      final services = AppServices(enableEngine: false);
+      final session = TransferSession(
+        id: 's',
+        label: 'f',
+        source: 'a',
+        destination: 'b',
+        totalBytes: 1,
+      );
+      await services.trustFromSession(session);
+      expect(services.trustedDevices, isEmpty);
+      expect(session.peerTrusted, isFalse);
+    });
+
+    test('auto-accept is off by default', () {
+      expect(AppServices(enableEngine: false).autoAcceptTrusted, isFalse);
     });
   });
 
@@ -118,6 +183,26 @@ void main() {
         matching: find.bySubtype<FilledButton>(),
       );
       expect(tester.widget<FilledButton>(sendButton).onPressed, isNull);
+    });
+
+    testWidgets('Settings lists trusted devices and lets you remove them',
+        (tester) async {
+      final services = AppServices(enableEngine: false);
+      await services.trustDevice('a' * 64, 'Pixel');
+      await tester.pumpWidget(_app(null, services));
+
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(drawerItem('Settings'));
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.text('Pixel'), 200);
+      expect(find.text('Trusted devices'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove trust'));
+      await tester.pumpAndSettle();
+      expect(services.isTrusted('a' * 64), isFalse);
+      expect(find.text('No trusted devices yet.'), findsOneWidget);
     });
 
     testWidgets('Receive and Transfers pages render', (tester) async {

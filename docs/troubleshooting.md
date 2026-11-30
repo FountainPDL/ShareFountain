@@ -12,5 +12,5 @@
 - **`pub get` version conflict in CI** → send the log; versions are wide ranges and only four plugins are used.
 - **APK won't install** → enable "install unknown apps" for your file manager.
 - **macOS says the app is damaged/unverified** → the build is unsigned; right-click → Open.
-- **Old and new phones can't see each other** → v0.3.0 uses an encrypted protocol that v0.2.x cannot speak. Update both devices.
+- **Old and new phones can't see each other** → the protocol changed between versions (v0.4.0 added device identity). Install the same version on both devices.
 - **Security codes don't match** → decline. Someone may be intercepting, or you are connected to the wrong device.

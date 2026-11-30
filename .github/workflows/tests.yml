@@ -22,6 +22,9 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Version consistency (all instances must agree)
+        run: bash scripts/ci/check-version.sh
+
       - name: Flutter version
         run: flutter --version
 

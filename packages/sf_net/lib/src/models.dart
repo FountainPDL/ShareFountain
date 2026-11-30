@@ -14,6 +14,8 @@ class IncomingOffer {
     required this.senderName,
     required this.senderAddress,
     required this.securityCode,
+    required this.senderFingerprint,
+    required this.trusted,
     required this.files,
   });
 
@@ -24,6 +26,12 @@ class IncomingOffer {
 
   /// Both devices show this code; the user must confirm it matches.
   final String securityCode;
+
+  /// The sender's proven identity (hex SHA-256 of its public key).
+  final String senderFingerprint;
+
+  /// True if the user already trusts this identity.
+  final bool trusted;
   final List<OfferedFile> files;
 
   int get totalBytes => files.fold<int>(0, (sum, f) => sum + f.size);

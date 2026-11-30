@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -24,6 +25,9 @@ class PendingOffer {
 
   final IncomingOffer offer;
   final Completer<bool> _decision = Completer<bool>();
+
+  /// Set by the approval dialog: remember this device as trusted.
+  bool trustRequested = false;
 
   Future<bool> get decision => _decision.future;
 
@@ -51,6 +55,12 @@ class AppServices extends ChangeNotifier {
   bool useDownloads = false;
   bool allFilesAccessGranted = false;
 
+  /// Accept offers from trusted devices without asking. Off by default.
+  bool autoAcceptTrusted = false;
+
+  /// This device's own identity fingerprint (hex), once initialised.
+  String? ownFingerprint;
+
   bool receiving = false;
   int? receivePort;
   List<String> localAddresses = const [];
@@ -61,6 +71,10 @@ class AppServices extends ChangeNotifier {
   final List<TransferSession> sessions = [];
   final List<PendingOffer> pendingOffers = [];
   final Set<String> _outgoing = {};
+
+  /// Trusted devices: identity fingerprint -> display name.
+  final Map<String, String> _trusted = {};
+  DeviceIdentity? _identity;
 
   SharedPreferences? _prefs;
   TransferSender? _sender;
@@ -79,6 +93,78 @@ class AppServices extends ChangeNotifier {
 
   bool isOutgoing(String sessionId) => _outgoing.contains(sessionId);
 
+  // ---- trusted devices ----------------------------------------------------
+
+  Map<String, String> get trustedDevices => Map.unmodifiable(_trusted);
+
+  bool isTrusted(String fingerprint) => _trusted.containsKey(fingerprint);
+
+  Future<void> trustDevice(String fingerprint, String name) async {
+    if (fingerprint.isEmpty) return;
+    final trimmed = name.trim();
+    _trusted[fingerprint] = trimmed.isEmpty ? 'Unnamed device' : trimmed;
+    await _saveTrusted();
+    notifyListeners();
+  }
+
+  Future<void> untrustDevice(String fingerprint) async {
+    if (_trusted.remove(fingerprint) == null) return;
+    await _saveTrusted();
+    notifyListeners();
+  }
+
+  /// Trusts the device that took part in [session] (needs its proven identity).
+  Future<void> trustFromSession(TransferSession session) async {
+    final fingerprint = session.peerFingerprint;
+    if (fingerprint == null) return;
+    await trustDevice(fingerprint, session.peerName ?? 'Unnamed device');
+    session.peerTrusted = true;
+    notifyListeners();
+  }
+
+  Future<void> setAutoAcceptTrusted(bool value) async {
+    autoAcceptTrusted = value;
+    await _prefs?.setBool('autoAcceptTrusted', value);
+    notifyListeners();
+  }
+
+  Future<void> _saveTrusted() async {
+    await _prefs?.setString('trustedDevices', jsonEncode(_trusted));
+  }
+
+  void _loadTrusted(SharedPreferences prefs) {
+    final raw = prefs.getString('trustedDevices');
+    if (raw == null) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final entry in decoded.entries) {
+          if (entry.key is String && entry.value is String) {
+            _trusted[entry.key as String] = entry.value as String;
+          }
+        }
+      }
+    } on Object {
+      // A damaged list is treated as empty rather than blocking startup.
+    }
+  }
+
+  /// Loads the permanent identity, creating it on first run. The seed is
+  /// kept in the app's private preferences (not hardware-backed storage).
+  Future<DeviceIdentity> _loadIdentity(SharedPreferences prefs) async {
+    final stored = prefs.getString('identitySeed');
+    if (stored != null) {
+      try {
+        return await DeviceIdentity.fromSeed(base64Decode(stored));
+      } on Object {
+        // Fall through and create a fresh identity.
+      }
+    }
+    final created = await DeviceIdentity.generate();
+    await prefs.setString('identitySeed', base64Encode(created.seed));
+    return created;
+  }
+
   Future<void> init() async {
     if (!enableEngine || kIsWeb) return;
     try {
@@ -88,8 +174,18 @@ class AppServices extends ChangeNotifier {
       await prefs.setString('deviceId', deviceId);
       deviceName = prefs.getString('deviceName') ?? _defaultName();
       useDownloads = prefs.getBool('useDownloads') ?? false;
+      autoAcceptTrusted = prefs.getBool('autoAcceptTrusted') ?? false;
+      _loadTrusted(prefs);
+      final identity = await _loadIdentity(prefs);
+      _identity = identity;
+      ownFingerprint = await identity.fingerprint;
 
-      _sender = TransferSender(deviceId: deviceId, deviceName: deviceName);
+      _sender = TransferSender(
+        deviceId: deviceId,
+        deviceName: deviceName,
+        identity: identity,
+        isTrusted: isTrusted,
+      );
       _sender!.sessions.listen((s) => _onSession(s, outgoing: true));
 
       _discovery = DiscoveryService(
@@ -220,6 +316,8 @@ class AppServices extends ChangeNotifier {
           deviceName: deviceName,
           destination: _resolveReceiveDir,
           onOffer: _onOffer,
+          identity: _identity!,
+          isTrusted: isTrusted,
         );
         await receiver.start();
         receiver.sessions.listen((s) => _onSession(s, outgoing: false));
@@ -247,11 +345,15 @@ class AppServices extends ChangeNotifier {
   }
 
   Future<bool> _onOffer(IncomingOffer offer) async {
+    if (offer.trusted && autoAcceptTrusted) return true;
     final pending = PendingOffer(offer);
     pendingOffers.add(pending);
     notifyListeners();
     final accepted = await pending.decision;
     pendingOffers.remove(pending);
+    if (accepted && pending.trustRequested && !offer.trusted) {
+      await trustDevice(offer.senderFingerprint, offer.senderName);
+    }
     notifyListeners();
     return accepted;
   }

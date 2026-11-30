@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sf_core/sf_core.dart';
+import 'package:sf_net/sf_net.dart' show formatFingerprint;
 
 import '../config/brand_config.dart';
 import '../pages/home_page.dart';
@@ -75,48 +76,86 @@ class _AdaptiveShellState extends State<AdaptiveShell> {
     final accepted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('Incoming files'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${offer.senderName} (${offer.senderAddress}) wants to send '
-              '${offer.files.length} file(s), ${formatBytes(offer.totalBytes)}.',
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          scrollable: true,
+          title: const Text('Incoming files'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${offer.senderName} (${offer.senderAddress}) wants to send '
+                '${offer.files.length} file(s), ${formatBytes(offer.totalBytes)}.',
+              ),
+              const SizedBox(height: 12),
+              if (offer.trusted) ...[
+                Row(
+                  children: [
+                    const Icon(Icons.verified_user, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Trusted device',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'You verified this device before. Its identity was proven '
+                  'cryptographically, so no code comparison is needed.',
+                ),
+              ] else ...[
+                Text(
+                  'Security code',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Text(
+                  formatSecurityCode(offer.securityCode),
+                  style: Theme.of(context).textTheme.headlineMedium,
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'New device. Accept only if the sender\'s screen shows the '
+                  'same code; a different code means someone may be '
+                  'intercepting.',
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  value: pending.trustRequested,
+                  onChanged: (v) =>
+                      setDialogState(() => pending.trustRequested = v ?? false),
+                  title: const Text('Trust this device'),
+                  subtitle: const Text(
+                    'Skip the code check next time (only after the codes '
+                    'matched).',
+                  ),
+                ),
+              ],
+              const SizedBox(height: 8),
+              Text(
+                'Device ID ${formatFingerprint(offer.senderFingerprint)}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '${offer.files.take(5).map((f) => f.path).join('\n')}'
+                '${offer.files.length > 5 ? '\n...' : ''}',
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Decline'),
             ),
-            const SizedBox(height: 12),
-            Text(
-              'Security code',
-              style: Theme.of(context).textTheme.labelLarge,
-            ),
-            Text(
-              formatSecurityCode(offer.securityCode),
-              style: Theme.of(context).textTheme.headlineMedium,
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Accept only if the sender\'s screen shows the same code. '
-              'A different code means someone may be intercepting.',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              '${offer.files.take(5).map((f) => f.path).join('\n')}'
-              '${offer.files.length > 5 ? '\n...' : ''}',
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('Accept'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Decline'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Accept'),
-          ),
-        ],
       ),
     );
     pending.respond(accepted ?? false);

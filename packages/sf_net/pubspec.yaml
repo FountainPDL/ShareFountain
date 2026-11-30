@@ -1,6 +1,6 @@
 name: sf_net
 description: Share Fountain networking - LAN discovery and TCP file transfer (dart:io, no Flutter).
-version: 0.2.0
+version: 0.4.0
 publish_to: none
 
 environment:
