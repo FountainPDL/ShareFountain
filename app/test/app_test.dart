@@ -196,7 +196,13 @@ void main() {
       await tester.tap(drawerItem('Settings'));
       await tester.pumpAndSettle();
 
-      await tester.scrollUntilVisible(find.text('Pixel'), 200);
+      // The Settings page has several scrollables (the page list and the
+      // text field's own), so name the page list explicitly.
+      await tester.scrollUntilVisible(
+        find.text('Pixel'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       expect(find.text('Trusted devices'), findsOneWidget);
 
       await tester.tap(find.byTooltip('Remove trust'));

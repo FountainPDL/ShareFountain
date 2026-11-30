@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1
+
+Fixed
+- Settings trusted-devices widget test failed with "Too many elements": it scrolled
+  without naming the page's list while the page has several scrollables. Test-only
+  fix; no change to app behaviour
+
+
 ## 0.4.0
 
 Trusted devices.

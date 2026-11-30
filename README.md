@@ -4,7 +4,7 @@
 
 **Send · Receive · Share · More** — a universal file-transfer ecosystem built with Flutter for Android, iOS, Windows, macOS, Linux and the web.
 
-> **Status: v0.4.0.** Send and receive files between devices on the same
+> **Status: v0.4.1.** Send and receive files between devices on the same
 > Wi-Fi or hotspot (Android build). Transfers are encrypted, approved by the
 > receiver and verified with SHA-256. New devices are checked with a security
 > code; devices you trust are recognised by a cryptographic identity.

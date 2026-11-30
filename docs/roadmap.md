@@ -1,6 +1,6 @@
 # Roadmap and status ledger
 
-Current version: 0.4.0
+Current version: 0.4.1
 
 Legend: **Verified** means a CI run was green. Written-but-not-run code is
 labelled as such.
