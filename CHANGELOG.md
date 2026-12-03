@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.1
+
+Fixed
+- A failed transfer (for example a checksum mismatch) left an empty resume folder
+  in the receive folder for up to three days; it is now removed immediately
+  unless it holds bytes worth resuming
+- Tests: the tamper test assumed a tampered transfer can never complete, which
+  stopped being true once auto-reconnect and resume existed. It now checks the
+  real guarantee: tampered bytes are never saved, kept partial data is an exact
+  prefix of the real file, and any file that does complete is byte-identical
+
 ## 0.5.0
 
 Resume, reconnect and folders.

@@ -437,7 +437,37 @@ void main() {
     expect(File('${dst.path}/a.txt').existsSync(), isFalse);
   });
 
-  test('a bit flipped inside file data is detected and not completed',
+  test('a bit flipped inside file data is detected and never saved',
+      () async {
+    final f = makeFile('big.bin', 700 * 1024);
+    final proxy = await startProxy(receiver.boundPort, flipClientByte: 300000);
+    addTearDown(() => proxy.server.close());
+    final once = makeSender(maxReconnect: 0);
+
+    final session = await once.send(
+      host: '127.0.0.1',
+      port: proxy.port,
+      items: [item(f, 'big.bin')],
+    );
+    await waitFor(() => settled(session));
+    expect(session.state, isNot(TransferState.completed));
+    expect(File('${dst.path}/big.bin').existsSync(), isFalse);
+
+    // Whatever was kept for resuming must be authentic: an exact prefix of
+    // the real file, never any of the tampered bytes.
+    await waitFor(() => partialBytes() > 0);
+    final source = f.readAsBytesSync();
+    final parts = Directory('${dst.path}/.sf_partial')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((e) => e.path.endsWith('.part'));
+    for (final part in parts) {
+      final kept = part.readAsBytesSync();
+      expect(kept, source.sublist(0, kept.length));
+    }
+  });
+
+  test('tampering can never corrupt a file, even if reconnecting heals it',
       () async {
     final f = makeFile('big.bin', 700 * 1024);
     final proxy = await startProxy(receiver.boundPort, flipClientByte: 300000);
@@ -449,9 +479,44 @@ void main() {
       items: [item(f, 'big.bin')],
     );
     await waitFor(() => settled(session));
-    expect(session.state, isNot(TransferState.completed));
-    expect(File('${dst.path}/big.bin').existsSync(), isFalse);
+
+    final saved = File('${dst.path}/big.bin');
+    if (session.state == TransferState.completed) {
+      // Resuming skipped past the tampered position: the result must be
+      // byte-for-byte the real file.
+      expect(saved.readAsBytesSync(), f.readAsBytesSync());
+    } else {
+      expect(saved.existsSync(), isFalse);
+    }
+  });
+
+  test('a failed checksum leaves no resume folder behind', () async {
+    final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+    final channel = await SecureChannel.connect(socket, SocketReader(socket));
+    await channel.exchangeIdentity(txIdentity);
+    await channel.sendControl({
+      'type': 'offer',
+      'v': sfProtocolVersion,
+      'id': 'cs1',
+      'resumeId': 'cs1',
+      'senderId': 'x',
+      'senderName': 'Raw',
+      'files': [
+        {'path': 'x.bin', 'size': 3},
+      ],
+    });
+    expect((await channel.readControl())['type'], 'accept');
+    await channel.sendControl({'type': 'file', 'index': 0, 'size': 3});
+    await channel.sendData([1, 2, 3]);
+    await channel.sendControl({
+      'type': 'fileEnd',
+      'index': 0,
+      'sha256': '0' * 64,
+    });
+    expect((await channel.readControl())['ok'], false);
+    socket.destroy();
     await waitFor(partialAreaEmpty);
+    expect(Directory('${dst.path}/.sf_partial').listSync(), isEmpty);
   });
 
   test('a tampered handshake key leads to failure, not a silent transfer',

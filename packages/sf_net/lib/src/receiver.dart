@@ -357,9 +357,13 @@ class TransferReceiver {
       }
     } finally {
       socket.destroy();
-      if (partialDir != null && !keepPartial) {
+      if (partialDir != null) {
         try {
-          if (await partialDir.exists()) {
+          // Keep the folder only if it holds bytes worth resuming; an empty
+          // one (nothing received, or only bad data that was discarded) is
+          // just clutter.
+          if (await partialDir.exists() &&
+              (!keepPartial || !await _hasPartialData(partialDir))) {
             await partialDir.delete(recursive: true);
           }
         } on Object {
@@ -387,6 +391,13 @@ class TransferReceiver {
       s.transitionTo(TransferState.failed, failureReason: '$error');
     }
     _emit(s);
+  }
+
+  Future<bool> _hasPartialData(Directory dir) async {
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File && entity.path.endsWith('.part')) return true;
+    }
+    return false;
   }
 
   /// Identifies one exact list of files; partials are only reused for it.
