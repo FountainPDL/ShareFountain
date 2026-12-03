@@ -22,9 +22,13 @@
   files are written to a partial area and moved into place only when SHA-256
   matches; completion is only reported after verification.
 - Plain-text and older-version clients are rejected.
+- Nothing is placed in the destination until every file verified; resumed
+  bytes are re-checked against the sender's file with a hash before reuse.
 
 ## Limits
 
+- Partially received data (kept for resume, up to three days) is stored
+  unencrypted in the app's receive folder, like finished files.
 - The identity private key (a 32-byte seed) is stored in the app's private
   preferences, not in hardware-backed storage. Someone with access to the
   unlocked phone's app data could copy it. Removing a trusted device only

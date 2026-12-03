@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.0
+
+Resume, reconnect and folders.
+
+Added
+- Byte-level resume: after a dropped connection the transfer continues from the
+  bytes the receiver already holds. The sender proves (SHA-256 of the prefix)
+  that its file still starts with those bytes; if the file changed, that file
+  restarts from the beginning
+- Automatic reconnect: up to 3 attempts after a drop, no new approval needed
+  for a transfer you already accepted. When attempts run out the transfer is
+  "Interrupted" and Retry continues it
+- Folder sending: pick a whole folder, structure is preserved (links are never
+  followed). Android asks for "All files access" to read folders
+- All-or-nothing receiving: files are only moved into place after EVERY file
+  verified, so a failed transfer never leaves a half-received folder
+- A transfer that already finished is not delivered twice if the sender
+  reconnects (the receiver answers "done")
+- Partial data is scoped to the sender's proven identity and deleted after
+  three days if abandoned
+- Tests: resume sends only the remainder, auto-reconnect, changed file
+  restarts, all-or-nothing, no duplicates, identity-scoped partials, stale
+  cleanup, folder listing (nesting, empty folders, links, limits)
+
+Changed
+- Wire protocol v4. v0.4.x and v0.5.0 cannot talk to each other: update both phones
+- Incoming interrupted transfers are cleared by "Clear finished"
+
+Fixed
+- A reconnect while the receiver still held the old connection could have two
+  handlers writing the same partial file; a new connection now takes over and
+  the old one finishes cleanup first
+
+Still not included
+- QR pairing, background transfer (the app must stay open), file manager,
+  app sharing, iOS build. Received partial data is not encrypted at rest
+
 ## 0.4.1
 
 Fixed

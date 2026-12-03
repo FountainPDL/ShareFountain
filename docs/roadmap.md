@@ -1,6 +1,6 @@
 # Roadmap and status ledger
 
-Current version: 0.4.1
+Current version: 0.5.0
 
 Legend: **Verified** means a CI run was green. Written-but-not-run code is
 labelled as such.
@@ -8,6 +8,16 @@ labelled as such.
 ## Phase 0 - Foundation (v0.1.0)
 
 Verified green on GitHub Actions (tests + builds).
+
+## Resume, reconnect, folders (v0.5.0)
+
+| Item | Status |
+| --- | --- |
+| Resume with prefix proof, auto-reconnect, completed-transfer `done`, takeover guard | Written, **not yet compiled or run** (syntax-checked only) |
+| All-or-nothing placement, identity-scoped partials, stale cleanup | Written, **not yet run** |
+| Folder collection + picker, All-files-access prompt | Written, **not yet run** |
+| Tests (resume efficiency, reconnect, changed file, all-or-nothing, dedupe, cleanup, folders) | Written, **not yet run** |
+| Behaviour on real flaky Wi-Fi, large folders, screen-off | **Untested on devices** |
 
 ## Trusted devices (v0.4.0)
 
@@ -40,14 +50,14 @@ Verified green on GitHub Actions (tests + builds).
 
 - Encrypted since v0.3.0. New devices need a security-code comparison; trusted devices (v0.4.0) skip it.
 - App must stay open; no background service. Screen-off may interrupt.
-- Retry restarts from zero (no byte-level resume).
-- Files only (no folder picking yet), picked files are copied to the app cache by Android's picker.
+- Resume and reconnect exist, but the app must stay open (no background service); screen-off can still interrupt.
+- Picked files are copied to the app cache by Android's picker; folders are read in place (needs All files access).
 - Discovery uses UDP broadcast (assumes /24 networks); some Wi-Fi and hotspots block it, so manual IP entry is provided.
 - Saving to Downloads needs the user to grant "All files access".
 
 ## Next
 
-1. QR pairing (needs a camera plugin; deliberately deferred to limit package conflicts)
+1. Background transfer (Android foreground service) and QR pairing: both need a plugin or native code; deferred to limit package conflicts
 2. Foreground service for background transfers, byte-level resume
 3. Folder sending, file manager, previews
 4. Installed apps / APK export

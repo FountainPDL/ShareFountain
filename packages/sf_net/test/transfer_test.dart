@@ -28,23 +28,32 @@ bool settled(TransferSession s) =>
     s.state == TransferState.interrupted;
 
 class _Proxy {
-  _Proxy(this.server, this.captured);
+  _Proxy(this.server, this.captured, this.connectionBytes);
 
   final ServerSocket server;
   final List<int> captured;
 
+  /// Client-to-server bytes carried by each connection, in order.
+  final List<int> connectionBytes;
+
   int get port => server.port;
 }
 
-/// A man-in-the-middle relay that records all traffic and can flip one bit
-/// of the client-to-server stream.
-Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
+/// A man-in-the-middle relay that records all traffic, can flip one bit of
+/// the client-to-server stream, and can cut the FIRST connection after a
+/// number of client bytes (to simulate a Wi-Fi drop).
+Future<_Proxy> startProxy(
+  int targetPort, {
+  int? flipClientByte,
+  int? dropAfterClientBytes,
+}) async {
   final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
   final captured = <int>[];
+  final connectionBytes = <int>[];
 
   // Writes and closes on a connection the other side may already have torn
   // down must never throw: that is exactly what happens when the receiver
-  // rejects tampered data.
+  // rejects tampered data or we cut the line.
   void safeAdd(Socket socket, List<int> data) {
     try {
       socket.add(data);
@@ -63,6 +72,8 @@ Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
 
   server.listen((client) async {
     observe(client);
+    final index = connectionBytes.length;
+    connectionBytes.add(0);
     final Socket upstream;
     try {
       upstream = await Socket.connect('127.0.0.1', targetPort);
@@ -74,14 +85,25 @@ Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
     var seen = 0;
     client.listen(
       (data) {
-        final out = Uint8List.fromList(data);
+        var out = Uint8List.fromList(data);
+        final drop = dropAfterClientBytes;
+        var cut = false;
+        if (index == 0 && drop != null && seen + out.length >= drop) {
+          out = out.sublist(0, drop - seen);
+          cut = true;
+        }
         final flip = flipClientByte;
         if (flip != null && flip >= seen && flip < seen + out.length) {
           out[flip - seen] ^= 0x01;
         }
         seen += out.length;
+        connectionBytes[index] += out.length;
         captured.addAll(out);
-        safeAdd(upstream, out);
+        if (out.isNotEmpty) safeAdd(upstream, out);
+        if (cut) {
+          client.destroy();
+          upstream.destroy();
+        }
       },
       onDone: () => safeClose(upstream),
       onError: (Object _) => upstream.destroy(),
@@ -95,7 +117,7 @@ Future<_Proxy> startProxy(int targetPort, {int? flipClientByte}) async {
       onError: (Object _) => client.destroy(),
     );
   });
-  return _Proxy(server, captured);
+  return _Proxy(server, captured, connectionBytes);
 }
 
 void main() {
@@ -123,6 +145,27 @@ void main() {
         relativePath: relative,
         size: f.lengthSync(),
       );
+
+  TransferSender makeSender({int maxReconnect = 3}) => TransferSender(
+        deviceId: 'tx',
+        deviceName: 'Sender',
+        identity: txIdentity,
+        isTrusted: trusted.contains,
+        maxReconnectAttempts: maxReconnect,
+        reconnectDelay: const Duration(milliseconds: 50),
+      );
+
+  int partialBytes() {
+    final base = Directory('${dst.path}/.sf_partial');
+    if (!base.existsSync()) return 0;
+    var total = 0;
+    for (final entity in base.listSync(recursive: true)) {
+      if (entity is File && entity.path.endsWith('.part')) {
+        total += entity.lengthSync();
+      }
+    }
+    return total;
+  }
 
   bool partialAreaEmpty() {
     final d = Directory('${dst.path}/.sf_partial');
@@ -154,12 +197,7 @@ void main() {
       port: 0,
     );
     await receiver.start();
-    sender = TransferSender(
-      deviceId: 'tx',
-      deviceName: 'Sender',
-      identity: txIdentity,
-      isTrusted: trusted.contains,
-    );
+    sender = makeSender();
   });
 
   tearDown(() async {
@@ -269,6 +307,7 @@ void main() {
       'type': 'offer',
       'v': sfProtocolVersion,
       'id': 'raw1',
+      'resumeId': 'raw1',
       'senderId': 'x',
       'senderName': 'Raw client',
       'files': [
@@ -488,5 +527,228 @@ void main() {
     await waitFor(() => settled(session));
     expect(offers.single.trusted, isTrue);
     expect(session.peerTrusted, isFalse); // sender does not know the receiver
+  });
+
+  group('resume and reconnect', () {
+    test('an interrupted transfer continues from where it stopped', () async {
+      final f = makeFile('big.bin', 3 * 1024 * 1024);
+      final proxy = await startProxy(
+        receiver.boundPort,
+        dropAfterClientBytes: 1500 * 1024,
+      );
+      addTearDown(() => proxy.server.close());
+      final manual = makeSender(maxReconnect: 0);
+
+      final session = await manual.send(
+        host: '127.0.0.1',
+        port: proxy.port,
+        items: [item(f, 'big.bin')],
+      );
+      await waitFor(() => session.state == TransferState.interrupted);
+      await waitFor(() => partialBytes() > 0);
+      final held = partialBytes();
+      expect(held, lessThan(f.lengthSync()));
+
+      manual.retry(session.id);
+      await waitFor(() => session.state == TransferState.completed);
+
+      expect(File('${dst.path}/big.bin').readAsBytesSync(),
+          f.readAsBytesSync());
+      expect(proxy.connectionBytes.length, 2);
+      // The second connection carried only the rest, not the whole file.
+      expect(proxy.connectionBytes[1],
+          lessThan(f.lengthSync() - held + 64 * 1024));
+      expect(offers.length, 1,
+          reason: 'a continuation of an accepted transfer is not asked again');
+      await waitFor(partialAreaEmpty);
+    });
+
+    test('reconnects by itself after a connection drop', () async {
+      final f = makeFile('big.bin', 3 * 1024 * 1024);
+      final proxy = await startProxy(
+        receiver.boundPort,
+        dropAfterClientBytes: 1500 * 1024,
+      );
+      addTearDown(() => proxy.server.close());
+
+      final session = await sender.send(
+        host: '127.0.0.1',
+        port: proxy.port,
+        items: [item(f, 'big.bin')],
+      );
+      await waitFor(() => session.state == TransferState.completed);
+
+      expect(session.history.any((h) => h.state == TransferState.reconnecting),
+          isTrue);
+      expect(File('${dst.path}/big.bin').readAsBytesSync(),
+          f.readAsBytesSync());
+      expect(offers.length, 1);
+      expect(proxy.connectionBytes.length, 2);
+    });
+
+    test('a source file changed in between restarts from the beginning',
+        () async {
+      final f = makeFile('big.bin', 3 * 1024 * 1024);
+      final proxy = await startProxy(
+        receiver.boundPort,
+        dropAfterClientBytes: 1500 * 1024,
+      );
+      addTearDown(() => proxy.server.close());
+      final manual = makeSender(maxReconnect: 0);
+
+      final session = await manual.send(
+        host: '127.0.0.1',
+        port: proxy.port,
+        items: [item(f, 'big.bin')],
+      );
+      await waitFor(() => session.state == TransferState.interrupted);
+      await waitFor(() => partialBytes() > 0);
+
+      // Same size, different content inside the part already delivered.
+      final changed = f.readAsBytesSync();
+      changed[100] ^= 0xFF;
+      f.writeAsBytesSync(changed);
+
+      manual.retry(session.id);
+      await waitFor(() => session.state == TransferState.completed);
+
+      expect(File('${dst.path}/big.bin').readAsBytesSync(), changed);
+      expect(proxy.connectionBytes[1], greaterThanOrEqualTo(f.lengthSync()),
+          reason: 'the whole file had to be sent again');
+    });
+
+    test('partial data is scoped to the sender identity', () async {
+      final f = makeFile('big.bin', 3 * 1024 * 1024);
+      final proxy = await startProxy(
+        receiver.boundPort,
+        dropAfterClientBytes: 1500 * 1024,
+      );
+      addTearDown(() => proxy.server.close());
+      final manual = makeSender(maxReconnect: 0);
+      final session = await manual.send(
+        host: '127.0.0.1',
+        port: proxy.port,
+        items: [item(f, 'big.bin')],
+      );
+      await waitFor(() => session.state == TransferState.interrupted);
+      await waitFor(() => partialBytes() > 0);
+
+      final names = Directory('${dst.path}/.sf_partial')
+          .listSync()
+          .map((e) => e.uri.pathSegments.where((x) => x.isNotEmpty).last)
+          .toList();
+      final prefix = (await txIdentity.fingerprint).substring(0, 16);
+      expect(names.single, startsWith('${prefix}_'));
+    });
+
+    test('a finished transfer that is offered again is not duplicated',
+        () async {
+      Future<Map<String, Object?>> rawSend() async {
+        final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+        final channel =
+            await SecureChannel.connect(socket, SocketReader(socket));
+        await channel.exchangeIdentity(txIdentity);
+        await channel.sendControl({
+          'type': 'offer',
+          'v': sfProtocolVersion,
+          'id': 'o${DateTime.now().microsecondsSinceEpoch}',
+          'resumeId': 'same-transfer',
+          'senderId': 'x',
+          'senderName': 'Raw',
+          'files': [
+            {'path': 'x.bin', 'size': 3},
+          ],
+        });
+        final reply = await channel.readControl();
+        if (reply['type'] != 'accept') {
+          socket.destroy();
+          return reply;
+        }
+        await channel.sendControl({'type': 'file', 'index': 0, 'size': 3});
+        await channel.sendData([1, 2, 3]);
+        await channel.sendControl({
+          'type': 'fileEnd',
+          'index': 0,
+          'sha256': sha256OfBytes([1, 2, 3]),
+        });
+        final result = await channel.readControl();
+        socket.destroy();
+        return result;
+      }
+
+      final first = await rawSend();
+      expect(first['ok'], true);
+      final second = await rawSend();
+      expect(second['type'], 'done');
+      expect(File('${dst.path}/x.bin').existsSync(), isTrue);
+      expect(File('${dst.path}/x (1).bin').existsSync(), isFalse);
+    });
+
+    test('nothing is placed unless every file verified (all or nothing)',
+        () async {
+      final socket = await Socket.connect('127.0.0.1', receiver.boundPort);
+      final channel = await SecureChannel.connect(socket, SocketReader(socket));
+      await channel.exchangeIdentity(txIdentity);
+      await channel.sendControl({
+        'type': 'offer',
+        'v': sfProtocolVersion,
+        'id': 'aon1',
+        'resumeId': 'aon1',
+        'senderId': 'x',
+        'senderName': 'Raw',
+        'files': [
+          {'path': 'good.bin', 'size': 3},
+          {'path': 'bad.bin', 'size': 3},
+        ],
+      });
+      expect((await channel.readControl())['type'], 'accept');
+
+      await channel.sendControl({'type': 'file', 'index': 0, 'size': 3});
+      await channel.sendData([1, 2, 3]);
+      await channel.sendControl({
+        'type': 'fileEnd',
+        'index': 0,
+        'sha256': sha256OfBytes([1, 2, 3]),
+      });
+      await channel.sendControl({'type': 'file', 'index': 1, 'size': 3});
+      await channel.sendData([4, 5, 6]);
+      await channel.sendControl({
+        'type': 'fileEnd',
+        'index': 1,
+        'sha256': '0' * 64,
+      });
+      final result = await channel.readControl();
+      expect(result['ok'], false);
+      expect(File('${dst.path}/good.bin').existsSync(), isFalse,
+          reason: 'a verified file must not be placed when another failed');
+      expect(File('${dst.path}/bad.bin').existsSync(), isFalse);
+      socket.destroy();
+    });
+
+    test('abandoned partial data older than three days is removed on start',
+        () async {
+      final old = Directory('${dst.path}/.sf_partial/old_transfer')
+        ..createSync(recursive: true);
+      File('${old.path}/0.part')
+        ..writeAsBytesSync([1, 2, 3])
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 4)));
+      final fresh = Directory('${dst.path}/.sf_partial/fresh_transfer')
+        ..createSync(recursive: true);
+      File('${fresh.path}/0.part').writeAsBytesSync([1]);
+
+      final other = TransferReceiver(
+        deviceId: 'rx2',
+        deviceName: 'Receiver 2',
+        destination: () async => dst.path,
+        onOffer: (_) async => true,
+        identity: await DeviceIdentity.generate(),
+        port: 0,
+      );
+      await other.start();
+      addTearDown(other.stop);
+
+      await waitFor(() => !old.existsSync());
+      expect(fresh.existsSync(), isTrue);
+    });
   });
 }

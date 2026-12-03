@@ -14,6 +14,8 @@ class _Cancelled implements Exception {
   const _Cancelled();
 }
 
+enum _Outcome { finished, dropped }
+
 class _Control {
   _Control(this.session, this.host, this.port, this.items);
 
@@ -29,14 +31,21 @@ class _Control {
 /// Sends files to a receiver over TCP.
 ///
 /// A send is only reported completed after the receiver confirms that every
-/// file's SHA-256 matched. Pause, resume, cancel and retry are supported;
-/// a retry restarts the whole transfer (byte-level resume is not implemented).
+/// file's SHA-256 matched.
+///
+/// Resilience: if the connection drops mid-transfer the sender reconnects up
+/// to [maxReconnectAttempts] times and continues from the bytes the receiver
+/// already holds (after proving, with a hash, that its file still starts with
+/// them). When reconnecting is exhausted the transfer is "interrupted" and
+/// [retry] continues it the same way.
 class TransferSender {
   TransferSender({
     required this.deviceId,
     required this.deviceName,
     required this.identity,
     this.isTrusted,
+    this.maxReconnectAttempts = 3,
+    this.reconnectDelay = const Duration(seconds: 2),
   });
 
   final String deviceId;
@@ -47,6 +56,10 @@ class TransferSender {
 
   /// Whether a receiver's fingerprint is already trusted by the user.
   final bool Function(String fingerprint)? isTrusted;
+
+  /// Automatic reconnects after a connection drop (0 disables them).
+  final int maxReconnectAttempts;
+  final Duration reconnectDelay;
 
   final Map<String, _Control> _controls = {};
   final StreamController<TransferSession> _sessions =
@@ -74,7 +87,9 @@ class TransferSender {
     if (items.isEmpty) throw ArgumentError('Nothing to send.');
     final session = TransferSession(
       id: _newId(),
-      label: items.length == 1 ? items.first.relativePath : '${items.length} files',
+      label: items.length == 1
+          ? items.first.relativePath
+          : '${items.length} files',
       source: 'This device',
       destination: '$host:$port',
       totalBytes: items.fold<int>(0, (sum, i) => sum + i.size),
@@ -120,7 +135,8 @@ class TransferSender {
     _emit(s);
   }
 
-  /// Restarts a failed or interrupted transfer from the beginning.
+  /// Continues a failed or interrupted transfer. Bytes the receiver already
+  /// holds are not sent again.
   void retry(String sessionId) {
     final c = _controls[sessionId];
     if (c == null || !c.session.state.isRetryable) return;
@@ -134,10 +150,56 @@ class TransferSender {
 
   Future<void> _run(_Control c) async {
     final s = c.session;
+    var reconnects = 0;
+    while (true) {
+      final outcome = await _attempt(c, reconnect: reconnects > 0);
+      if (outcome == _Outcome.finished || c.cancelled) return;
+
+      // The connection dropped while data was in flight.
+      if (reconnects >= maxReconnectAttempts) {
+        _toInterrupted(s);
+        return;
+      }
+      reconnects++;
+      _toReconnecting(s);
+      await Future<void>.delayed(reconnectDelay);
+      if (c.cancelled) return;
+    }
+  }
+
+  void _toReconnecting(TransferSession s) {
+    if (s.state == TransferState.verifying) {
+      s.transitionTo(TransferState.transferring);
+    }
+    if (s.state == TransferState.transferring) {
+      s.transitionTo(TransferState.reconnecting);
+    }
+    _emit(s);
+  }
+
+  void _toInterrupted(TransferSession s) {
+    if (s.state == TransferState.verifying) {
+      s.transitionTo(TransferState.transferring);
+    }
+    if (s.state.canMoveTo(TransferState.interrupted)) {
+      s.transitionTo(TransferState.interrupted);
+    }
+    _emit(s);
+  }
+
+  bool _isLost(Object error) =>
+      error is ConnectionClosedException ||
+      error is SocketException ||
+      error is TimeoutException;
+
+  Future<_Outcome> _attempt(_Control c, {required bool reconnect}) async {
+    final s = c.session;
     Socket? socket;
     try {
-      s.transitionTo(TransferState.preparing);
-      _emit(s);
+      if (!reconnect) {
+        s.transitionTo(TransferState.preparing);
+        _emit(s);
+      }
       for (final item in c.items) {
         final file = File(item.absolutePath);
         if (!await file.exists()) {
@@ -147,9 +209,11 @@ class TransferSender {
           throw StateError('File changed since selection: ${item.relativePath}');
         }
       }
+      if (!reconnect) {
+        s.transitionTo(TransferState.connecting);
+        _emit(s);
+      }
 
-      s.transitionTo(TransferState.connecting);
-      _emit(s);
       socket = await Socket.connect(
         c.host,
         c.port,
@@ -176,7 +240,8 @@ class TransferSender {
       await channel.sendControl({
         'type': 'offer',
         'v': sfProtocolVersion,
-        'id': '${s.id}-${s.retryCount}',
+        'id': '${s.id}-${s.retryCount}-${DateTime.now().microsecondsSinceEpoch}',
+        'resumeId': s.id,
         'senderId': deviceId,
         'senderName': deviceName,
         'files': [
@@ -184,8 +249,10 @@ class TransferSender {
             {'path': item.relativePath, 'size': item.size},
         ],
       });
-      s.transitionTo(TransferState.waitingForApproval);
-      _emit(s);
+      if (!reconnect) {
+        s.transitionTo(TransferState.waitingForApproval);
+        _emit(s);
+      }
 
       final reply =
           await channel.readControl().timeout(const Duration(seconds: 150));
@@ -195,18 +262,27 @@ class TransferSender {
           failureReason: 'The receiver declined the transfer.',
         );
         _emit(s);
-        return;
+        return _Outcome.finished;
+      }
+      if (reply['type'] == 'done') {
+        // The receiver already has and verified this exact transfer.
+        s.transitionTo(TransferState.transferring);
+        s.updateProgress(s.totalBytes);
+        s.transitionTo(TransferState.verifying);
+        s.finishVerification(matches: true);
+        _emit(s);
+        return _Outcome.finished;
       }
       if (reply['type'] != 'accept') {
         throw const ProtocolException('Unexpected reply from receiver');
       }
-
       final receiverName = reply['receiverName'];
       if (receiverName is String && receiverName.isNotEmpty) {
         s.peerName = receiverName.length > 64
             ? receiverName.substring(0, 64)
             : receiverName;
       }
+      final have = _parseHave(reply['have'], c.items);
       s.transitionTo(TransferState.transferring);
       _emit(s);
 
@@ -214,11 +290,48 @@ class TransferSender {
       var lastEmit = DateTime.now();
       for (var i = 0; i < c.items.length; i++) {
         final item = c.items[i];
-        await channel.sendControl({'type': 'file', 'index': i, 'size': item.size});
-        final hasher = IncrementalSha256();
+        var fullHasher = IncrementalSha256();
+        var begin = 0;
+
+        final header = <String, Object?>{
+          'type': 'file',
+          'index': i,
+          'size': item.size,
+        };
+        if (have[i] > 0) {
+          // Prove our file still starts with the bytes the receiver holds.
+          final prefixHasher = IncrementalSha256();
+          await _hashPrefix(
+            item.absolutePath,
+            have[i],
+            [prefixHasher, fullHasher],
+          );
+          header['start'] = have[i];
+          header['prefixSha256'] = prefixHasher.close();
+        }
+        await channel.sendControl(header);
+        if (have[i] > 0) {
+          final ack =
+              await channel.readControl().timeout(const Duration(seconds: 120));
+          if (ack['type'] != 'ack' || ack['index'] != i) {
+            throw const ProtocolException('Unexpected resume reply');
+          }
+          if (ack['start'] == have[i]) {
+            begin = have[i];
+          } else if (ack['start'] == 0) {
+            // The receiver's bytes do not match our file: start over.
+            fullHasher = IncrementalSha256();
+          } else {
+            throw const ProtocolException('Invalid resume offset');
+          }
+        }
+
+        sent += begin;
+        s.updateProgress(sent);
         final raf = await File(item.absolutePath).open();
         try {
-          var remaining = item.size;
+          await raf.setPosition(begin);
+          var remaining = item.size - begin;
           while (remaining > 0) {
             final gate = c.pauseGate;
             if (gate != null) await gate.future;
@@ -227,9 +340,11 @@ class TransferSender {
                 remaining < transferChunkBytes ? remaining : transferChunkBytes;
             final chunk = await raf.read(want);
             if (chunk.isEmpty) {
-              throw StateError('File shrank while sending: ${item.relativePath}');
+              throw StateError(
+                'File shrank while sending: ${item.relativePath}',
+              );
             }
-            hasher.add(chunk);
+            fullHasher.add(chunk);
             await channel.sendData(chunk);
             remaining -= chunk.length;
             sent += chunk.length;
@@ -246,11 +361,11 @@ class TransferSender {
         await channel.sendControl({
           'type': 'fileEnd',
           'index': i,
-          'sha256': hasher.close(),
+          'sha256': fullHasher.close(),
         });
       }
 
-      if (c.cancelled) return;
+      if (c.cancelled) return _Outcome.finished;
       s.updateProgress(sent);
       s.transitionTo(TransferState.verifying);
       _emit(s);
@@ -261,14 +376,58 @@ class TransferSender {
       }
       s.finishVerification(matches: result['ok'] == true);
       _emit(s);
+      return _Outcome.finished;
     } on _Cancelled {
       // cancel() already moved the session to cancelled.
+      return _Outcome.finished;
     } on Object catch (error) {
-      if (c.cancelled) return;
+      if (c.cancelled) return _Outcome.finished;
+      final inFlight = s.state == TransferState.transferring ||
+          s.state == TransferState.verifying ||
+          s.state == TransferState.reconnecting;
+      if (_isLost(error) && inFlight) return _Outcome.dropped;
       _fail(s, error);
+      return _Outcome.finished;
     } finally {
       socket?.destroy();
       c.socket = null;
+    }
+  }
+
+  /// Bytes the receiver says it already holds, validated against our files.
+  List<int> _parseHave(Object? raw, List<SendItem> items) {
+    if (raw is List && raw.length == items.length) {
+      final have = <int>[];
+      for (var i = 0; i < raw.length; i++) {
+        final value = raw[i];
+        if (value is! int || value < 0 || value > items[i].size) {
+          return List<int>.filled(items.length, 0);
+        }
+        have.add(value);
+      }
+      return have;
+    }
+    return List<int>.filled(items.length, 0);
+  }
+
+  Future<void> _hashPrefix(
+    String path,
+    int length,
+    List<IncrementalSha256> hashers,
+  ) async {
+    final raf = await File(path).open();
+    try {
+      var remaining = length;
+      while (remaining > 0) {
+        final chunk = await raf.read(math.min(remaining, transferChunkBytes));
+        if (chunk.isEmpty) throw StateError('File changed while sending.');
+        for (final hasher in hashers) {
+          hasher.add(chunk);
+        }
+        remaining -= chunk.length;
+      }
+    } finally {
+      await raf.close();
     }
   }
 
@@ -287,7 +446,9 @@ class TransferSender {
   }
 
   String _describe(Object error) {
-    if (error is TimeoutException) return 'Timed out waiting for the other device.';
+    if (error is TimeoutException) {
+      return 'Timed out waiting for the other device.';
+    }
     if (error is SocketException) {
       return 'Could not reach the other device (${error.message}).';
     }

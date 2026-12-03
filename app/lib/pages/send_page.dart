@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:sf_net/sf_net.dart';
@@ -6,6 +8,17 @@ import '../services/app_services.dart';
 import '../util/format.dart';
 import 'page_scaffold.dart';
 import 'unavailable_banner.dart';
+
+/// One thing the user picked: a single file or a whole folder.
+class _Selection {
+  _Selection({required this.title, required this.items, required this.isFolder});
+
+  final String title;
+  final List<SendItem> items;
+  final bool isFolder;
+
+  int get bytes => items.fold<int>(0, (sum, i) => sum + i.size);
+}
 
 class SendPage extends StatefulWidget {
   const SendPage({super.key, required this.services, required this.onSent});
@@ -20,11 +33,12 @@ class SendPage extends StatefulWidget {
 }
 
 class _SendPageState extends State<SendPage> {
-  final List<PlatformFile> _files = [];
+  final List<_Selection> _selections = [];
   final TextEditingController _host = TextEditingController();
   final TextEditingController _port =
       TextEditingController(text: '$defaultTransferPort');
   String? _error;
+  bool _busy = false;
 
   @override
   void dispose() {
@@ -33,9 +47,12 @@ class _SendPageState extends State<SendPage> {
     super.dispose();
   }
 
-  int get _totalBytes => _files.fold<int>(0, (sum, f) => sum + f.size);
+  int get _totalBytes => _selections.fold<int>(0, (sum, s) => sum + s.bytes);
 
-  Future<void> _pick() async {
+  int get _totalFiles =>
+      _selections.fold<int>(0, (sum, s) => sum + s.items.length);
+
+  Future<void> _pickFiles() async {
     try {
       final result = await FilePicker.platform.pickFiles(allowMultiple: true);
       if (result == null) return;
@@ -43,13 +60,57 @@ class _SendPageState extends State<SendPage> {
         _error = null;
         for (final file in result.files) {
           final path = file.path;
-          if (path != null && !_files.any((f) => f.path == path)) {
-            _files.add(file);
-          }
+          if (path == null) continue;
+          final already = _selections.any(
+            (s) => !s.isFolder && s.items.single.absolutePath == path,
+          );
+          if (already) continue;
+          _selections.add(_Selection(
+            title: file.name,
+            isFolder: false,
+            items: [
+              SendItem(
+                absolutePath: path,
+                relativePath: file.name,
+                size: file.size,
+              ),
+            ],
+          ));
         }
       });
     } on Object catch (e) {
       setState(() => _error = 'Could not open the file picker: $e');
+    }
+  }
+
+  Future<void> _pickFolder() async {
+    setState(() {
+      _error = null;
+      _busy = true;
+    });
+    try {
+      if (!await widget.services.ensureFolderAccess()) {
+        setState(() => _error =
+            'Sending a folder needs "All files access". Allow it for Share '
+            'Fountain in Android settings and try again.');
+        return;
+      }
+      final path = await FilePicker.platform.getDirectoryPath();
+      if (path == null) return;
+      final items = await collectFolderItems(Directory(path));
+      if (items.isEmpty) {
+        setState(() => _error = 'That folder has no files to send.');
+        return;
+      }
+      final name = items.first.relativePath.split('/').first;
+      setState(() {
+        _selections.removeWhere((s) => s.isFolder && s.title == name);
+        _selections.add(_Selection(title: name, isFolder: true, items: items));
+      });
+    } on Object catch (e) {
+      setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -67,15 +128,18 @@ class _SendPageState extends State<SendPage> {
 
   Future<void> _send() async {
     final target = _target();
-    if (target == null || _files.isEmpty) return;
-    final items = [
-      for (final f in _files)
-        SendItem(absolutePath: f.path!, relativePath: f.name, size: f.size),
-    ];
+    if (target == null || _selections.isEmpty) return;
+    final items = [for (final s in _selections) ...s.items];
+    if (items.length > maxOfferedFiles) {
+      setState(() => _error =
+          'That is ${items.length} files; the limit per transfer is '
+          '$maxOfferedFiles. Send fewer or split it up.');
+      return;
+    }
     try {
       await widget.services.sendFiles(items, target);
       if (!mounted) return;
-      setState(_files.clear);
+      setState(_selections.clear);
       widget.onSent();
     } on Object catch (e) {
       if (!mounted) return;
@@ -91,9 +155,8 @@ class _SendPageState extends State<SendPage> {
       builder: (context, _) {
         final services = widget.services;
         final target = _target();
-        final canSend = services.engineAvailable &&
-            _files.isNotEmpty &&
-            target != null;
+        final canSend =
+            services.engineAvailable && _selections.isNotEmpty && target != null;
         return PageBody(
           children: [
             Text('Send files', style: text.headlineSmall),
@@ -105,28 +168,53 @@ class _SendPageState extends State<SendPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('1. Choose files', style: text.titleMedium),
+                    Text('1. Choose what to send', style: text.titleMedium),
                     const SizedBox(height: 8),
-                    FilledButton.tonalIcon(
-                      onPressed: _pick,
-                      icon: const Icon(Icons.attach_file),
-                      label: const Text('Select files'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : _pickFiles,
+                          icon: const Icon(Icons.attach_file),
+                          label: const Text('Select files'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _busy ? null : _pickFolder,
+                          icon: const Icon(Icons.folder_open),
+                          label: const Text('Select folder'),
+                        ),
+                      ],
                     ),
-                    if (_files.isNotEmpty) ...[
+                    if (_selections.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      for (final f in _files)
+                      for (final selection in _selections)
                         ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          title: Text(f.name, overflow: TextOverflow.ellipsis),
-                          subtitle: Text(formatBytes(f.size)),
+                          leading: Icon(
+                            selection.isFolder
+                                ? Icons.folder
+                                : Icons.insert_drive_file_outlined,
+                          ),
+                          title: Text(
+                            selection.title,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            selection.isFolder
+                                ? '${selection.items.length} files, '
+                                    '${formatBytes(selection.bytes)}'
+                                : formatBytes(selection.bytes),
+                          ),
                           trailing: IconButton(
                             tooltip: 'Remove',
                             icon: const Icon(Icons.close),
-                            onPressed: () => setState(() => _files.remove(f)),
+                            onPressed: () =>
+                                setState(() => _selections.remove(selection)),
                           ),
                         ),
-                      Text('${_files.length} file(s), ${formatBytes(_totalBytes)}'),
+                      Text('$_totalFiles file(s), ${formatBytes(_totalBytes)}'),
                     ],
                   ],
                 ),
@@ -155,7 +243,8 @@ class _SendPageState extends State<SendPage> {
                               : Icons.radio_button_unchecked,
                         ),
                         title: Text(peer.name),
-                        subtitle: Text('${peer.platform} - ${peer.host}:${peer.port}'),
+                        subtitle:
+                            Text('${peer.platform} - ${peer.host}:${peer.port}'),
                         onTap: () {
                           _host.clear();
                           services.selectPeer(peer.id);
@@ -215,9 +304,9 @@ class _SendPageState extends State<SendPage> {
             const SizedBox(height: 8),
             const Text(
               'The other device must approve the transfer. Both screens show a '
-              'security code: check that it matches before accepting. Keep '
-              'both apps open and on the same Wi-Fi or hotspot until it '
-              'finishes.',
+              'security code (not needed for trusted devices). If the '
+              'connection drops, the transfer reconnects and continues where '
+              'it stopped. Keep both apps open on the same Wi-Fi or hotspot.',
             ),
           ],
         );

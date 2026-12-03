@@ -16,6 +16,7 @@ class IncomingOffer {
     required this.securityCode,
     required this.senderFingerprint,
     required this.trusted,
+    required this.resumeId,
     required this.files,
   });
 
@@ -32,6 +33,9 @@ class IncomingOffer {
 
   /// True if the user already trusts this identity.
   final bool trusted;
+
+  /// Stable across reconnects of one transfer; identifies resumable partials.
+  final String resumeId;
   final List<OfferedFile> files;
 
   int get totalBytes => files.fold<int>(0, (sum, f) => sum + f.size);

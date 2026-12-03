@@ -111,6 +111,25 @@ void main() {
       expect(session.peerTrusted, isFalse);
     });
 
+    test('clearFinished removes incoming interrupted transfers (sender resumes)',
+        () {
+      final services = AppServices(enableEngine: false);
+      final incoming = TransferSession(
+        id: 'in',
+        label: 'x',
+        source: 'a',
+        destination: 'b',
+        totalBytes: 1,
+      )
+        ..transitionTo(TransferState.preparing)
+        ..transitionTo(TransferState.connecting)
+        ..transitionTo(TransferState.transferring)
+        ..transitionTo(TransferState.interrupted);
+      services.sessions.add(incoming);
+      services.clearFinished();
+      expect(services.sessions, isEmpty);
+    });
+
     test('auto-accept is off by default', () {
       expect(AppServices(enableEngine: false).autoAcceptTrusted, isFalse);
     });
@@ -177,6 +196,7 @@ void main() {
 
       expect(find.text('Send files'), findsOneWidget);
       expect(find.text('Select files'), findsOneWidget);
+      expect(find.text('Select folder'), findsOneWidget);
       expect(find.text('Transfers unavailable'), findsOneWidget);
       final sendButton = find.ancestor(
         of: find.text('Send'),

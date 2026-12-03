@@ -274,6 +274,23 @@ class AppServices extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Reading an arbitrary folder on Android 11+ needs "All files access".
+  /// Returns true when folders can be read (always true off Android).
+  Future<bool> ensureFolderAccess() async {
+    if (!supportsDownloadsFolder) return true;
+    await _refreshPermission();
+    if (!allFilesAccessGranted) {
+      try {
+        final status = await Permission.manageExternalStorage.request();
+        allFilesAccessGranted = status.isGranted;
+      } on Object {
+        allFilesAccessGranted = false;
+      }
+      notifyListeners();
+    }
+    return allFilesAccessGranted;
+  }
+
   Future<String> _resolveReceiveDir() async {
     if (useDownloads && supportsDownloadsFolder) {
       await _refreshPermission();
@@ -391,7 +408,10 @@ class AppServices extends ChangeNotifier {
       (s) =>
           s.state == TransferState.completed ||
           s.state == TransferState.cancelled ||
-          s.state == TransferState.failed,
+          s.state == TransferState.failed ||
+          // An interrupted incoming transfer cannot be retried from this
+          // side (the sender resumes it), so it is just clutter.
+          (s.state == TransferState.interrupted && !isOutgoing(s.id)),
     );
     notifyListeners();
   }

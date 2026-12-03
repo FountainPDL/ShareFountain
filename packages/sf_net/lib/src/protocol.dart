@@ -1,4 +1,4 @@
-/// Share Fountain wire protocol, version 3 (encrypted, with device identity).
+/// Share Fountain wire protocol, version 4 (encrypted, device identity, resumable).
 ///
 /// 1. Client sends the 4 bytes "SFv3" and its 32-byte X25519 public key.
 /// 2. Server answers with its 32-byte X25519 public key.
@@ -11,9 +11,18 @@
 ///
 /// Application messages, inside the encrypted records:
 ///   both: identity (client first)
-///   sender -> receiver: offer, then per file: file, <data>, fileEnd
-///   receiver -> sender: accept | reject, then result
-const int sfProtocolVersion = 3;
+///   sender -> receiver: offer {resumeId, files}
+///   receiver -> sender: accept {have[]} | reject | done
+///   sender -> receiver, per file: file {start, prefixSha256}, <data>, fileEnd
+///   receiver -> sender, only if start > 0: ack {start}
+///   receiver -> sender: result
+///
+/// Resume: `resumeId` stays the same across reconnects of one transfer.
+/// `have[i]` is how many bytes of file i the receiver already holds. The
+/// sender proves its file still starts with those bytes (prefixSha256); the
+/// receiver checks its own bytes and acks the offset to continue from, or 0
+/// to restart that file. `done` means this exact transfer already finished.
+const int sfProtocolVersion = 4;
 
 const int discoveryPort = 47474;
 const int defaultTransferPort = 47475;
